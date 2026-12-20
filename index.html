@@ -1,46 +1,87 @@
 <!DOCTYPE html>
 <html lang="tr">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>OPERATION: OUTLAND</title>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PALMA2SAKLAMBAC — Saha Operasyonu</title>
   <style>
     * { box-sizing: border-box; }
     body {
       margin: 0;
-      background: #0d1117;
-      color: #f0f0e6;
-      font-family: Consolas, monospace;
+      background: #0c1116;
+      color: #eef3f0;
+      font-family: Consolas, "Courier New", monospace;
       display: flex;
       flex-direction: column;
       align-items: center;
       justify-content: center;
       min-height: 100vh;
-      overflow: hidden;
+      padding: 12px;
+    }
+    .wrap {
+      width: 100%;
+      max-width: 980px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
     }
     canvas {
-      border: 2px solid #30363d;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      border: 2px solid #2b3844;
+      border-radius: 6px;
+      background: #101820;
       image-rendering: pixelated;
-      background: #000;
-      max-width: 100vw;
-      max-height: 85vh;
-      width: 960px;
-      height: 540px;
       cursor: crosshair;
+      display: block;
     }
-    .bar {
-      margin-top: 8px;
+    .panel {
+      background: #141c24;
+      border: 1px solid #263340;
+      border-radius: 6px;
+      padding: 10px 12px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
       font-size: 12px;
-      color: #9da7b3;
-      text-align: center;
-      padding: 0 12px;
     }
+    .btns {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    button {
+      background: #1f2e3b;
+      color: #eef3f0;
+      border: 1px solid #395066;
+      border-radius: 4px;
+      padding: 6px 10px;
+      font-family: inherit;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    button:hover { background: #293d4f; }
+    button.accent { background: #1e5638; border-color: #368b5d; }
+    button.accent:hover { background: #266b46; }
+    .hint { color: #9db0c2; font-size: 11px; }
   </style>
 </head>
 <body>
-  <canvas id="game" width="480" height="270"></canvas>
-  <div class="bar">
-    A/D veya Oklar: Hareket | SPACE: Zıpla | E: Gir/Çık | T: Tank | H: Helikopter | V: Drone | Z: Sunset Zone | M: Harita | C/ENTER: Sohbet | F: Ateş/Kullan
+  <div class="wrap">
+    <canvas id="game" width="640" height="360"></canvas>
+    <div class="panel">
+      <div class="btns">
+        <button class="accent" id="btnMission">Yeni Görev Başlat</button>
+        <button id="btnHireSoldier">Asker Al (120$)</button>
+        <button id="btnHireDrone">Drone Al (200$)</button>
+        <button id="btnReset">Sıfırla</button>
+      </div>
+      <div class="hint">
+        <b>A/D</b> veya <b>←/→</b>: Yürü · <b>W/↑</b> veya <b>SPACE</b>: Zıpla · <b>F</b> veya <b>Sol Tık</b>: Ateş · <b>E</b>: Görev Noktasında Teslim/Etkileşim
+      </div>
+    </div>
   </div>
 
 <script>
@@ -49,944 +90,495 @@
   const ctx = canvas.getContext("2d");
   ctx.imageSmoothingEnabled = false;
 
-  const SW = 480, SH = 270;
-  const WORLD = 4000, GROUND = 220;
-  const WHITE = "#f0f0e6", BLACK = "#000000", YELLOW = "#f0c341";
-  const RED = "#dc3732", GREEN = "#37d255", BLUE = "#2d69d2";
-  const BULLET_DAMAGE = 20;
+  const W = canvas.width;
+  const H = canvas.height;
+  const GROUND = 295;
+  const WORLD_W = 2400;
 
-  let player = { x: 80, y: GROUND - 30, w: 14, h: 30 };
-  let player_health = 100, money = 500, income_timer = 0;
-  const INCOME_INTERVAL = 10.0;
-  let camera = 0, vel_y = 0, on_ground = true, facing = 1;
-  let fly_mode = false, map_open = false;
-  let sunset_zone_active = false, sunset_x = 600, sunset_camera = 0;
-
-  const ukraine_capital = { x: 330, y: 145, w: 190, h: 75 };
-  const russia_capital = { x: 3200, y: 145, w: 190, h: 75 };
-  const hut = { x: 650, y: 177, w: 75, h: 43 };
-  const bunker = { x: 1450, y: 190, w: 90, h: 30 };
-  const missile_base = { x: 555, y: 190, w: 55, h: 30 };
-
-  const tank = { x: 240, y: GROUND - 20, w: 44, h: 20, dir: 1, active: false, cooldown: 0 };
-  const heli = { x: 480, y: GROUND - 24, w: 46, h: 18, dir: 1, active: false, cooldown: 0 };
-
-  const inventory = ["PISTOL", "KNIFE", "MEDKIT", "FLAG"];
-  let selected = 1, ammo = 20, medkits = 3;
-  let shoot_cooldown = 0, knife_cooldown = 0, missile_cooldown = 0, bomb_cooldown = 0;
-  const MISSILE_COOLDOWN = 600;
-  const REINFORCEMENT_INTERVAL = 180.0;
-  let reinforcement_timer = REINFORCEMENT_INTERVAL;
-
-  let war_mode = false, defend_mode = false, peace_regroup = false;
-  let drone_active = false;
-  const drone = { x: 0, y: 100 };
-  let inside = false, building = null, entered_structure = null;
-  let game_minutes = 8 * 60, day_duration = 240.0, day_number = 1;
-  let message = "", message_time = 0;
-
-  const BUILD_SPECS = {
-    EV: { w: 44, h: 34, cost: 100, income: 15, color: "#a56941", roof: "#783026" },
-    BINA: { w: 56, h: 54, cost: 180, income: 25, color: "#7d848c", roof: "#4b5058" },
-    GOKDELEN: { w: 48, h: 92, cost: 350, income: 50, color: "#557391", roof: "#374b62" },
-    OFIS: { w: 64, h: 46, cost: 220, income: 35, color: "#6e7d91", roof: "#414b5a" },
-    MARKET: { w: 68, h: 38, cost: 200, income: 40, color: "#d2b978", roof: "#2d82b9" },
-    H_PIST: { w: 64, h: 12, cost: 250, income: 0, color: "#484e54", roof: "#373c42" }
+  const state = {
+    money: 150,
+    hp: 100,
+    maxHp: 100,
+    camera: 0,
+    score: 0,
+    completedMissions: 0,
+    message: "Saha hazır. A/D ile ilerle, yeşil görev bölgesine git ve düşmanları temizle!",
+    msgTimer: 240
   };
-  const BUILD_TYPES = ["EV", "BINA", "GOKDELEN", "OFIS", "MARKET", "H_PIST"];
-  let build_menu_open = false, build_mode = false, blueprint_mode = false;
-  let selected_build_type = "EV";
-  let structures = [], blueprints = [];
 
-  let ceasefire_timer = 0, ai_state = "hold", ai_timer = 3600, ai_rage = 0;
-  let peace_offer_timer = 0, offer_cooldown = 1800;
-  let chat_log = [], chat_open = false, chat_typing = false, chat_input = "", chat_unread = 0;
+  const player = {
+    x: 120,
+    y: GROUND - 34,
+    w: 18,
+    h: 34,
+    vx: 0,
+    vy: 0,
+    facing: 1,
+    onGround: true,
+    cooldown: 0
+  };
 
-  let allies = [], enemies = [], civilians = [];
-  let bullets = [], enemy_bullets = [], ally_bullets = [], bombs = [], missiles = [];
-  let flags = [
-    [220, "ukraine"], [750, "ukraine"], [1000, "ukraine"], [1300, "ukraine"],
-    [1900, "russia"], [2100, "russia"], [2600, "russia"], [3400, "russia"]
-  ];
-  const trees = [];
-  for (let x = 100; x < WORLD; x += 65) trees.push(x);
+  let mission = null;
+  let missionIndex = 0;
+  const allies = [];
+  const drones = [];
+  const enemies = [];
+  const bullets = [];
+  const enemyBullets = [];
+  const particles = [];
 
   const keys = {};
-  let mouseX = 0, mouseY = 0;
 
-  function cx(r) { return r.x + r.w / 2; }
-  function cy(r) { return r.y + r.h / 2; }
-  function collide(a, b) {
+  function notify(txt, sec = 3.5) {
+    state.message = txt;
+    state.msgTimer = Math.floor(sec * 60);
+  }
+
+  function spawnMission() {
+    missionIndex++;
+    enemies.length = 0;
+    const targetX = Math.min(WORLD_W - 220, 620 + ((missionIndex * 360) % 1400));
+    const reward = 140 + missionIndex * 35;
+    const count = Math.min(7, 2 + Math.floor(missionIndex * 0.8));
+
+    for (let i = 0; i < count; i++) {
+      enemies.push({
+        x: targetX - 60 + i * 55,
+        y: GROUND - 32,
+        w: 18,
+        h: 32,
+        hp: 45 + missionIndex * 10,
+        maxHp: 45 + missionIndex * 10,
+        dir: -1,
+        cooldown: 45 + i * 20
+      });
+    }
+
+    mission = {
+      id: missionIndex,
+      title: `Görev #${missionIndex}: Sektör Temizliği`,
+      zoneX: targetX,
+      zoneW: 190,
+      reward,
+      cleared: false
+    };
+    notify(`Yeni görev: ${mission.title} — Ödül: ${reward}$`);
+  }
+
+  function hireSoldier() {
+    const cost = 120;
+    if (state.money < cost) return notify(`Yetersiz para! Asker için ${cost}$ gerekli.`);
+    state.money -= cost;
+    allies.push({
+      x: player.x - 28 - allies.length * 22,
+      y: GROUND - 32,
+      w: 16,
+      h: 32,
+      hp: 80,
+      facing: player.facing,
+      cooldown: 30
+    });
+    notify(`Yeni müttefik asker katıldı (-${cost}$). Toplam asker: ${allies.length}`);
+  }
+
+  function hireDrone() {
+    const cost = 200;
+    if (state.money < cost) return notify(`Yetersiz para! Drone için ${cost}$ gerekli.`);
+    state.money -= cost;
+    drones.push({
+      x: player.x + (drones.length * 36 - 18),
+      y: 120 + (drones.length % 3) * 22,
+      w: 22,
+      h: 10,
+      cooldown: 25,
+      bobPhase: drones.length * 1.3
+    });
+    notify(`Destek drone'u konuşlandırıldı (-${cost}$). Toplam drone: ${drones.length}`);
+  }
+
+  function resetAll() {
+    state.money = 150;
+    state.hp = 100;
+    state.camera = 0;
+    state.score = 0;
+    state.completedMissions = 0;
+    missionIndex = 0;
+    player.x = 120;
+    player.y = GROUND - player.h;
+    player.vx = 0;
+    player.vy = 0;
+    player.onGround = true;
+    allies.length = 0;
+    drones.length = 0;
+    bullets.length = 0;
+    enemyBullets.length = 0;
+    particles.length = 0;
+    spawnMission();
+    notify("Oyun sıfırlandı. Yeni asker olarak göreve başla!");
+  }
+
+  function shootPlayer() {
+    if (player.cooldown > 0 || state.hp <= 0) return;
+    bullets.push({
+      x: player.x + (player.facing === 1 ? player.w : -6),
+      y: player.y + 15,
+      w: 7,
+      h: 3,
+      vx: player.facing * 7.5,
+      from: "player",
+      dmg: 25
+    });
+    player.cooldown = 14;
+  }
+
+  function spawnBurst(wx, wy, color, n = 8) {
+    for (let i = 0; i < n; i++) {
+      const ang = (Math.PI * 2 * i) / n + Math.random() * 0.4;
+      const spd = 1 + Math.random() * 2.5;
+      particles.push({
+        x: wx, y: wy,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd - 1,
+        life: 18 + Math.floor(Math.random() * 10),
+        color
+      });
+    }
+  }
+
+  function rectHit(a, b) {
     return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
   }
 
-  function notify(msg) {
-    const cleaned = String(msg).trim().replace(/\s+/g, " ");
-    if (!cleaned) return;
-    let fmt = cleaned.toLowerCase();
-    fmt = fmt[0].toUpperCase() + fmt.slice(1);
-    if (!".!?".includes(fmt[fmt.length - 1])) fmt += ".";
-    message = fmt;
-    message_time = 120;
+  function interactMission() {
+    if (!mission) return;
+    const inZone = player.x + player.w >= mission.zoneX && player.x <= mission.zoneX + mission.zoneW;
+    if (!inZone) {
+      return notify("Görev alanına (yeşil bölge) ulaşmalısın!");
+    }
+    if (enemies.length > 0) {
+      return notify(`Önce bölgedeki ${enemies.length} düşmanı etkisiz hale getir!`);
+    }
+    state.money += mission.reward;
+    state.score += mission.reward;
+    state.completedMissions++;
+    const earned = mission.reward;
+    notify(`Görev tamamlandı! +${earned}$ kazandın!`);
+    spawnMission();
   }
 
-  function drawText(text, x, y, color = WHITE, size = 8, bold = false) {
-    ctx.fillStyle = color;
-    ctx.font = `${bold ? "bold " : ""}${size}px Consolas, monospace`;
-    ctx.textBaseline = "top";
-    ctx.fillText(String(text), Math.floor(x), Math.floor(y));
-  }
+  function update() {
+    if (state.msgTimer > 0) state.msgTimer--;
+    if (player.cooldown > 0) player.cooldown--;
 
-  function drawOutlinedText(text, centerX, y, color = WHITE) {
-    ctx.font = "8px Consolas, monospace";
-    const w = ctx.measureText(text).width;
-    const bx = Math.floor(centerX - w / 2);
-    ctx.fillStyle = BLACK;
-    for (let dx = -1; dx <= 1; dx++) {
-      for (let dy = -1; dy <= 1; dy++) {
-        if (dx || dy) ctx.fillText(text, bx + dx, y + dy);
+    if (state.hp > 0) {
+      player.vx = 0;
+      if (keys["a"] || keys["arrowleft"]) { player.vx = -3.2; player.facing = -1; }
+      if (keys["d"] || keys["arrowright"]) { player.vx = 3.2; player.facing = 1; }
+
+      if ((keys["w"] || keys["arrowup"] || keys[" "]) && player.onGround) {
+        player.vy = -7.8;
+        player.onGround = false;
       }
-    }
-    ctx.fillStyle = color;
-    ctx.fillText(text, bx, y);
-  }
 
-  function fillRect(color, x, y, w, h) {
-    ctx.fillStyle = color;
-    ctx.fillRect(Math.floor(x), Math.floor(y), Math.floor(w), Math.floor(h));
-  }
+      player.vy += 0.42;
+      player.x += player.vx;
+      player.y += player.vy;
 
-  function strokeRect(color, x, y, w, h, lw = 1) {
-    ctx.strokeStyle = color;
-    ctx.lineWidth = lw;
-    ctx.strokeRect(Math.floor(x) + 0.5, Math.floor(y) + 0.5, Math.floor(w), Math.floor(h));
-  }
-
-  function healthbar(x, y, health, color) {
-    fillRect("#191919", x - 3, y - 7, 22, 5);
-    fillRect(color, x - 2, y - 6, Math.max(0, Math.floor(20 * health / 100)), 3);
-  }
-
-  function makeSoldier(x, team) {
-    return {
-      rect: { x: Math.floor(x), y: GROUND - 30, w: 14, h: 30 },
-      health: 100, team,
-      cooldown: 30 + Math.floor(Math.random() * 70),
-      facing: team === "ukraine" ? 1 : -1,
-      march: false
-    };
-  }
-
-  function spawnTroopsForSide(side, count) {
-    count = Math.max(1, Math.min(100, Math.floor(count)));
-    for (let i = 0; i < count; i++) {
-      if (side === "ukraine") {
-        const sx = ukraine_capital.x + ukraine_capital.w + 15 + ((allies.length + i) * 14) % 450;
-        allies.push(makeSoldier(sx, "ukraine"));
-      } else {
-        const sx = russia_capital.x - 25 - ((enemies.length + i) * 14) % 450;
-        enemies.push(makeSoldier(sx, "russia"));
+      if (player.y + player.h >= GROUND) {
+        player.y = GROUND - player.h;
+        player.vy = 0;
+        player.onGround = true;
       }
+      player.x = Math.max(20, Math.min(WORLD_W - player.w - 20, player.x));
     }
-  }
 
-  function makeCivilian(x, side = "ukraine") {
-    const roles = ["ROAM", "WORK", "SHOP"];
-    const shirts = ["#5a9bd2", "#d79146", "#82b973", "#c35f73", "#e1d778"];
-    return {
-      rect: { x: Math.floor(x), y: GROUND - 26, w: 12, h: 26 },
-      side, dir: side === "ukraine" ? 1 : -1,
-      speed: [0.6, 0.8, 1.0][Math.floor(Math.random() * 3)],
-      role: roles[Math.floor(Math.random() * roles.length)],
-      shirt: shirts[Math.floor(Math.random() * shirts.length)],
-      state: "walk",
-      timer: 90 + Math.floor(Math.random() * 170),
-      target_x: null
-    };
-  }
+    state.camera = Math.max(0, Math.min(WORLD_W - W, player.x - W * 0.35));
 
-  function spawnHumansForBothSides(count) {
-    for (let i = 0; i < count; i++) {
-      civilians.push(makeCivilian(ukraine_capital.x + ukraine_capital.w + 15 + i * 18, "ukraine"));
-      civilians.push(makeCivilian(russia_capital.x - 25 - i * 18, "russia"));
-    }
-  }
-
-  function seedInitial() {
-    structures = [];
-    blueprints = [];
-    civilians = [];
-    const preset = [
-      ["EV", 260], ["MARKET", 430], ["OFIS", 840], ["EV", 1120],
-      ["BINA", 1620], ["GOKDELEN", 2240], ["OFIS", 2450], ["MARKET", 2850], ["EV", 3060]
-    ];
-    for (const [btype, bx] of preset) {
-      const s = BUILD_SPECS[btype];
-      structures.push({ type: btype, rect: { x: bx, y: GROUND - s.h, w: s.w, h: s.h } });
-    }
-    spawnHumansForBothSides(6);
-    allies = [];
-    enemies = [];
-    for (let i = 0; i < 8; i++) {
-      allies.push(makeSoldier(ukraine_capital.x + ukraine_capital.w + 20 + i * 22, "ukraine"));
-      enemies.push(makeSoldier(1750 + i * 140, "russia"));
-    }
-  }
-
-  function chatAdd(who, text) {
-    chat_log.push({ who, text });
-    if (chat_log.length > 60) chat_log.shift();
-    if (who === "ai" && !chat_open) chat_unread++;
-  }
-
-  function aliveCounts() {
-    return [allies.filter(a => a.health > 0).length, enemies.filter(e => e.health > 0).length];
-  }
-
-  function startCeasefire() {
-    ceasefire_timer = 5400;
-    peace_offer_timer = 0;
-    war_mode = false;
-    defend_mode = false;
-    ai_state = "hold";
-    ai_rage = 0;
-    enemies.forEach(e => e.march = false);
-    chatAdd("sys", "ATESKES BASLADI (90 sn)");
-    notify("Doksan saniyelik ateşkes başladı");
-  }
-
-  function breakCeasefire() {
-    if (ceasefire_timer > 0 || peace_regroup) {
-      peace_regroup = false;
-      ceasefire_timer = 0;
-      ai_rage = 1800;
-      ai_timer = 0;
-      chatAdd("ai", "Ateşkes şartları ihlal edildi. Birliklerimize angajman emri verildi.");
-      notify("Ateşkes bozuldu");
-    }
-  }
-
-  function activateWar() {
-    breakCeasefire();
-    peace_regroup = false;
-    war_mode = true;
-    defend_mode = false;
-    ai_state = "attack";
-    ai_rage = Math.max(ai_rage, 1200);
-    ai_timer = 0;
-    enemies.forEach(e => { if (e.health > 0) e.march = true; });
-    notify("Savaş başlatıldı");
-  }
-
-  function activatePeaceRegroup() {
-    peace_regroup = true;
-    startCeasefire();
-    notify("Barış sağlandı ve birlikler bayraklara çekiliyor");
-  }
-
-  function handleChatCommand(raw) {
-    const parts = raw.trim().split(/\s+/);
-    if (!parts[0] || !parts[0].startsWith("/")) return false;
-    const cmd = parts[0].toLowerCase();
-    if (cmd === "/fly") {
-      fly_mode = !fly_mode;
-      vel_y = 0;
-      on_ground = false;
-      if (fly_mode && player.y + player.h >= GROUND) player.y -= 12;
-      const msg = fly_mode ? "Uçuş modu açıldı" : "Uçuş modu kapatıldı";
-      chatAdd("sys", msg); notify(msg);
-      return true;
-    }
-    if (cmd === "/troops" && parts.length >= 3) {
-      const side = parts[1].toLowerCase();
-      const count = parseInt(parts[2], 10);
-      if (isNaN(count) || count <= 0) {
-        chatAdd("sys", "Geçerli sayı gir: /troops russia 3");
-        return true;
+    // Allies follow and fire
+    allies.forEach((a, idx) => {
+      const desiredX = player.x - (idx + 1) * 26 * player.facing;
+      const dx = desiredX - a.x;
+      if (Math.abs(dx) > 6) {
+        a.x += Math.sign(dx) * Math.min(2.6, Math.abs(dx));
+        a.facing = Math.sign(dx);
       }
-      if (side === "russia" || side === "rusya") {
-        spawnTroopsForSide("russia", count);
-        chatAdd("sys", `Rusya'ya ${count} asker eklendi`);
-      } else if (side === "ukraine" || side === "ukrayna") {
-        spawnTroopsForSide("ukraine", count);
-        chatAdd("sys", `Ukrayna'ya ${count} asker eklendi`);
+      if (a.cooldown > 0) a.cooldown--;
+      const target = enemies[0];
+      if (target && Math.abs(target.x - a.x) < 280 && a.cooldown <= 0) {
+        const dir = target.x >= a.x ? 1 : -1;
+        a.facing = dir;
+        bullets.push({
+          x: a.x + (dir === 1 ? a.w : -5),
+          y: a.y + 15,
+          w: 6, h: 3,
+          vx: dir * 6.5,
+          from: "ally",
+          dmg: 15
+        });
+        a.cooldown = 36;
       }
-      return true;
-    }
-    chatAdd("sys", "Komutlar: /fly | /troops russia x | /troops ukraine x");
-    return true;
-  }
-
-  function chatSend(text) {
-    text = text.trim();
-    if (!text) return;
-    if (handleChatCommand(text)) return;
-    chatAdd("you", text);
-    const low = text.toLowerCase();
-    if (low.includes("barış") || low.includes("baris") || low.includes("ateşkes") || low.includes("ateskes") || low.includes("peace")) {
-      if (ceasefire_timer > 0) {
-        chatAdd("ai", "Ateşkes hali hazırda yürürlüktedir.");
-      } else {
-        activatePeaceRegroup();
-        chatAdd("ai", "Ateşkes kabul edildi. Birlikler kendi bayrak hattına çekiliyor.");
-      }
-    } else if (low.includes("durum") || low.includes("status") || low.includes("asker")) {
-      const [a, e] = aliveCounts();
-      const uf = flags.filter(f => f[1] === "ukraine").length;
-      const rf = flags.filter(f => f[1] === "russia").length;
-      chatAdd("ai", `Durum: ${e} personelimiz, ${a} karşı personel. Bayrak: ${rf} bizde, ${uf} sizde.`);
-    } else if (low.includes("merhaba") || low.includes("selam") || low.includes("hi")) {
-      chatAdd("ai", "Moskova Komuta Merkezi aktif. Durum veya ateşkes yazabilirsiniz.");
-    } else {
-      chatAdd("ai", "İleti alındı. 'ateşkes' veya 'durum' yazabilirsiniz.");
-    }
-  }
-
-  function isNight() { return game_minutes < 360 || game_minutes >= 1200; }
-
-  function getSkyColor() {
-    const hour = game_minutes / 60;
-    const pts = [
-      [0, [12, 17, 39]], [5, [35, 42, 75]], [7, [225, 145, 105]],
-      [9, [112, 160, 185]], [16, [112, 160, 185]],
-      [19, [225, 125, 90]], [21, [35, 42, 75]], [24, [12, 17, 39]]
-    ];
-    for (let i = 0; i < pts.length - 1; i++) {
-      const [h1, c1] = pts[i], [h2, c2] = pts[i + 1];
-      if (hour >= h1 && hour <= h2) {
-        const t = (hour - h1) / (h2 - h1);
-        const r = Math.floor(c1[0] + (c2[0] - c1[0]) * t);
-        const g = Math.floor(c1[1] + (c2[1] - c1[1]) * t);
-        const b = Math.floor(c1[2] + (c2[2] - c1[2]) * t);
-        return `rgb(${r},${g},${b})`;
-      }
-    }
-    return "rgb(12,17,39)";
-  }
-
-  function getHelipadSurfaceY(px) {
-    let best = GROUND - heli.h;
-    for (const st of structures) {
-      if (st.type === "H_PIST" && px >= st.rect.x - 8 && px <= st.rect.x + st.rect.w + 8) {
-        const top = st.rect.y - heli.h;
-        if (top < best) best = top;
-      }
-    }
-    return best;
-  }
-
-  function toggleTank() {
-    if (inside || sunset_zone_active || player_health <= 0 || drone_active || heli.active || fly_mode) return;
-    if (tank.active) {
-      tank.active = false;
-      player.x = cx(tank) - player.w / 2;
-      player.y = GROUND - player.h;
-      notify("Tanktan inildi");
-    } else if (Math.abs(cx(player) - cx(tank)) < 55) {
-      tank.active = true;
-      notify("Tanka binildi");
-    } else notify("Tanka yaklaşmalısın");
-  }
-
-  function toggleHeli() {
-    if (inside || sunset_zone_active || player_health <= 0 || drone_active || tank.active || fly_mode) return;
-    const padY = getHelipadSurfaceY(heli.x + heli.w / 2);
-    if (heli.active) {
-      if (heli.y >= padY - 8) {
-        heli.active = false;
-        heli.y = padY;
-        player.x = heli.x + heli.w / 2 - player.w / 2;
-        player.y = padY + heli.h - player.h;
-        notify("Helikopterden inildi");
-      } else notify("İnmek için yere veya piste yaklaş");
-    } else if (Math.abs(cx(player) - (heli.x + heli.w / 2)) < 55) {
-      heli.active = true;
-      notify("Helikoptere binildi");
-    } else notify("Helikoptere yaklaşmalısın");
-  }
-
-  function fireTank() {
-    if (tank.cooldown > 0) return;
-    breakCeasefire();
-    bullets.push({
-      x: tank.dir === 1 ? tank.x + tank.w : tank.x - 8,
-      y: tank.y + 5, w: 8, h: 4, dir: tank.dir, heavy: true
     });
-    tank.cooldown = 35;
-    notify("Tank topu ateşlendi");
-  }
 
-  function fireHeli() {
-    if (heli.cooldown > 0) return;
-    breakCeasefire();
-    bombs.push({ x: heli.x + heli.w / 2, y: heli.y + heli.h, vy: 1.2, life: 0 });
-    heli.cooldown = 28;
-    notify("Helikopterden mühimmat bırakıldı");
-  }
-
-  function attack() {
-    if (tank.active) return fireTank();
-    if (heli.active) return fireHeli();
-    if (selected === 1 || selected === 2) breakCeasefire();
-    if (selected === 1 && shoot_cooldown <= 0) {
-      if (ammo > 0) {
-        bullets.push({ x: cx(player), y: cy(player), w: 6, h: 3, dir: facing, heavy: false });
-        ammo--; shoot_cooldown = 18;
-      } else notify("Mermi bitti");
-    } else if (selected === 2 && knife_cooldown <= 0) {
-      enemies.forEach(e => {
-        if (e.health > 0 && Math.abs(cx(e.rect) - cx(player)) < 35) e.health = Math.max(0, e.health - 25);
-      });
-      knife_cooldown = 28;
-    } else if (selected === 3) {
-      if (medkits > 0 && player_health < 100) {
-        player_health = Math.min(100, player_health + 30);
-        medkits--; notify("Sağlık yenilendi");
+    // Drones patrol above player and target enemies
+    drones.forEach((d, idx) => {
+      d.bobPhase += 0.08;
+      const targetX = player.x + (idx - (drones.length - 1) / 2) * 38;
+      d.x += (targetX - d.x) * 0.08;
+      d.y = 105 + (idx % 2) * 20 + Math.sin(d.bobPhase) * 5;
+      if (d.cooldown > 0) d.cooldown--;
+      const target = enemies.find(e => Math.abs(e.x - d.x) < 320);
+      if (target && d.cooldown <= 0) {
+        const dir = target.x >= d.x ? 1 : -1;
+        bullets.push({
+          x: d.x + d.w / 2,
+          y: d.y + d.h,
+          w: 5, h: 5,
+          vx: dir * 3.5,
+          vy: 3.2,
+          from: "drone",
+          dmg: 22
+        });
+        d.cooldown = 42;
       }
-    } else if (selected === 4) {
-      captureFlag();
-    }
-  }
+    });
 
-  function captureFlag() {
-    let changed = false;
-    for (const f of flags) {
-      if (Math.abs(cx(player) - f[0]) < 65 && f[1] === "russia") {
-        f[1] = "ukraine"; changed = true;
-      }
-    }
-    notify(changed ? "Bayrak ele geçirildi" : "Yakında düşman bayrağı yok");
-  }
-
-  function launchMissile() {
-    if (missile_cooldown > 0) return notify(`Roket ${Math.ceil(missile_cooldown / 60)} sn sonra hazır`);
-    breakCeasefire();
-    const ctrl = !inside && player_health > 0;
-    missiles.push({ x: missile_base.x + 26, y: missile_base.y - 28, life: 0, controlled: ctrl });
-    missile_cooldown = MISSILE_COOLDOWN;
-    if (ctrl) drone_active = false;
-    notify("Roket fırlatıldı");
-  }
-
-  function getBuildSlots() {
-    const labels = [...BUILD_TYPES, "BP", "MAKE", "DEL"];
-    const barX = 64, barY = 216, barW = 412, barH = 22, slotW = 43, gap = 2;
-    const slots = labels.map((lbl, i) => ({ lbl, x: barX + 3 + i * (slotW + gap), y: barY + 3, w: slotW, h: 16 }));
-    return { barX, barY, barW, barH, slots };
-  }
-
-  function placeStructureAtMouse() {
-    const s = BUILD_SPECS[selected_build_type];
-    const wx = Math.max(0, Math.min(WORLD - s.w, Math.floor(mouseX + camera - s.w / 2)));
-    const r = { x: wx, y: GROUND - s.h, w: s.w, h: s.h };
-    if (blueprint_mode) {
-      blueprints.push({ type: selected_build_type, rect: r });
-      notify("Plan eklendi: " + selected_build_type);
-    } else if (build_mode) {
-      if (money < s.cost) return notify(`Yetersiz para! Gerekli: ${s.cost}`);
-      money -= s.cost;
-      structures.push({ type: selected_build_type, rect: r });
-      notify(`İnşa edildi (-${s.cost}): ${selected_build_type}`);
-    }
-  }
-
-  function demolishNearMouse() {
-    const wx = mouseX + camera;
-    for (let i = structures.length - 1; i >= 0; i--) {
-      const r = structures[i].rect;
-      if (wx >= r.x - 16 && wx <= r.x + r.w + 16) {
-        const rem = structures.splice(i, 1)[0].type;
-        const ref = Math.floor(BUILD_SPECS[rem].cost / 2);
-        money += ref;
-        return notify(`Yıkıldı (+${ref}): ${rem}`);
-      }
-    }
-    notify("Yakında yıkılacak yapı yok");
-  }
-
-  function resetGame() {
-    player = { x: 80, y: GROUND - 30, w: 14, h: 30 };
-    player_health = 100; money = 500; income_timer = 0;
-    camera = 0; vel_y = 0; on_ground = true; facing = 1;
-    fly_mode = false; map_open = false; sunset_zone_active = false;
-    selected = 1; ammo = 20; medkits = 3;
-    war_mode = false; defend_mode = false; peace_regroup = false;
-    drone_active = false; inside = false; building = null;
-    tank.active = false; tank.x = 240;
-    heli.active = false; heli.x = 480; heli.y = GROUND - 24;
-    bullets = []; enemy_bullets = []; ally_bullets = []; missiles = []; bombs = [];
-    flags = [
-      [220, "ukraine"], [750, "ukraine"], [1000, "ukraine"], [1300, "ukraine"],
-      [1900, "russia"], [2100, "russia"], [2600, "russia"], [3400, "russia"]
-    ];
-    seedInitial();
-    ceasefire_timer = 0; ai_state = "hold";
-    chat_log = [];
-    chatAdd("sys", "ENTER ile Moskova AI'ya yaz (/fly, /troops)");
-    notify("Görev yeniden başlatıldı");
-  }
-
-  // Input
-  window.addEventListener("keydown", e => {
-    const k = e.key.toLowerCase();
-    if (["arrowup", "arrowdown", "arrowleft", "arrowright", " "].includes(k)) e.preventDefault();
-    if (chat_typing) {
-      if (e.key === "Escape") chat_typing = false;
-      else if (e.key === "Enter") { chatSend(chat_input); chat_input = ""; chat_typing = false; }
-      else if (e.key === "Backspace") chat_input = chat_input.slice(0, -1);
-      else if (e.key.length === 1 && chat_input.length < 80) chat_input += e.key;
-      return;
-    }
-    keys[k] = true;
-    if (k === "z") { sunset_zone_active = !sunset_zone_active; drone_active = false; inside = false; notify(sunset_zone_active ? "Sunset Zone açıldı" : "Ana bölgeye dönüldü"); }
-    else if (k === "m") map_open = !map_open;
-    else if (k === "c") chat_open = !chat_open;
-    else if (e.key === "Enter") { chat_open = true; chat_typing = true; }
-    else if (k === "t") toggleTank();
-    else if (k === "h") toggleHeli();
-    else if (k === "v" && !inside && !sunset_zone_active) { drone_active = !drone_active; drone.x = cx(player); drone.y = GROUND - 70; notify(drone_active ? "Drone havalandı" : "Drone geri çağrıldı"); }
-    else if (k === "q" && !sunset_zone_active) activateWar();
-    else if (k === "x" && !inside && !sunset_zone_active) demolishNearMouse();
-    else if (["1", "2", "3", "4"].includes(k)) { const n = Number(k); selected = selected === n ? 0 : n; }
-    else if (k === "f") {
-      if (inside) { if (building === "HUT") { game_minutes = 480; day_number++; notify("Sabah oldu"); } else if (building === "BUNKER") { ammo = 20; medkits = 3; notify("İkmal yapıldı"); } }
-      else if (!sunset_zone_active) attack();
-    }
-    else if (k === "e" && !sunset_zone_active) {
-      if (inside) { inside = false; building = null; }
-      else if (Math.abs(cx(player) - cx(hut)) < 55) { inside = true; building = "HUT"; }
-      else if (Math.abs(cx(player) - cx(bunker)) < 55) { inside = true; building = "BUNKER"; }
-      else { war_mode = false; defend_mode = true; notify("Savunma modu aktif"); }
-    }
-    else if (k === "r") { if (player_health <= 0) resetGame(); else { ammo = 20; notify("Mermi dolduruldu"); } }
-    else if (e.key === " " && !inside && !sunset_zone_active) {
-      if (heli.active) fireHeli();
-      else if (drone_active && bomb_cooldown <= 0) { bombs.push({ x: drone.x, y: drone.y + 4, vy: 0, life: 0 }); bomb_cooldown = 30; }
-      else if (on_ground && !fly_mode && !tank.active) { vel_y = -6; on_ground = false; }
-    }
-    else if (e.key === "Escape") {
-      if (map_open) map_open = false;
-      else if (sunset_zone_active) sunset_zone_active = false;
-      else if (build_menu_open || build_mode || blueprint_mode) { build_menu_open = build_mode = blueprint_mode = false; }
-      else if (inside) inside = false;
-    }
-  });
-  window.addEventListener("keyup", e => { keys[e.key.toLowerCase()] = false; });
-
-  canvas.addEventListener("mousemove", e => {
-    const r = canvas.getBoundingClientRect();
-    mouseX = ((e.clientX - r.left) / r.width) * SW;
-    mouseY = ((e.clientY - r.top) / r.height) * SH;
-  });
-
-  canvas.addEventListener("mousedown", e => {
-    const r = canvas.getBoundingClientRect();
-    const mx = ((e.clientX - r.left) / r.width) * SW;
-    const my = ((e.clientY - r.top) / r.height) * SH;
-    mouseX = mx; mouseY = my;
-    if (e.button === 2 && !inside && !map_open && !sunset_zone_active) return demolishNearMouse();
-    const { barX, barY, barW, barH, slots } = getBuildSlots();
-    if (!chat_open && mx >= 362 && mx <= 414 && my >= 246 && my <= 266) { chat_open = true; return; }
-    if (chat_open && mx >= 330 && mx <= 480 && my >= 44 && my <= 210) { chat_typing = true; return; }
-    if (map_open) { map_open = false; return; }
-    if (sunset_zone_active) return;
-    if (mx >= 420 && mx <= 472 && my >= 246 && my <= 266) {
-      build_menu_open = !build_menu_open;
-      if (!build_menu_open) { build_mode = false; blueprint_mode = false; }
-      return;
-    }
-    if (build_menu_open && mx >= barX && mx <= barX + barW && my >= barY && my <= barY + barH) {
-      for (const s of slots) {
-        if (mx >= s.x && mx <= s.x + s.w && my >= s.y && my <= s.y + s.h) {
-          if (BUILD_TYPES.includes(s.lbl)) { selected_build_type = s.lbl; if (!build_mode && !blueprint_mode) build_mode = true; notify(`${s.lbl} seçildi (${BUILD_SPECS[s.lbl].cost})`); }
-          else if (s.lbl === "BP") { blueprint_mode = !blueprint_mode; if (blueprint_mode) build_mode = false; }
-          else if (s.lbl === "MAKE") { build_mode = true; blueprint_mode = false; }
-          else if (s.lbl === "DEL") demolishNearMouse();
-          return;
+    // Enemies patrol & shoot
+    for (let i = enemies.length - 1; i >= 0; i--) {
+      const e = enemies[i];
+      const distToPlayer = player.x - e.x;
+      if (Math.abs(distToPlayer) < 340 && state.hp > 0) {
+        e.dir = distToPlayer >= 0 ? 1 : -1;
+        if (Math.abs(distToPlayer) > 85) e.x += e.dir * 1.1;
+        if (--e.cooldown <= 0) {
+          enemyBullets.push({
+            x: e.x + (e.dir === 1 ? e.w : -5),
+            y: e.y + 15,
+            w: 6, h: 3,
+            vx: e.dir * 4.2,
+            dmg: 10
+          });
+          e.cooldown = 75;
         }
-      }
-    }
-    if (mx >= 8 && mx <= 40 && my >= 46 && my <= 68) { drone_active = !drone_active; drone.x = cx(player); drone.y = GROUND - 70; return; }
-    if (mx >= 8 && mx <= 40 && my >= 72 && my <= 94) return launchMissile();
-    if (mx >= 8 && mx <= 40 && my >= 98 && my <= 120) return activateWar();
-    if (mx >= 8 && mx <= 40 && my >= 124 && my <= 146) return activatePeaceRegroup();
-    if ((build_mode || blueprint_mode) && !inside && my < barY) return placeStructureAtMouse();
-    if (!inside && player_health > 0 && my < 240) attack();
-  });
-  canvas.addEventListener("contextmenu", e => e.preventDefault());
-
-  function update(dt) {
-    game_minutes += dt * (1440 / day_duration);
-    if (game_minutes >= 1440) { game_minutes %= 1440; day_number++; }
-    reinforcement_timer -= dt;
-    if (reinforcement_timer <= 0) { reinforcement_timer = REINFORCEMENT_INTERVAL; spawnHumansForBothSides(1); notify("3 dk: +1 insan"); }
-    income_timer += dt;
-    if (income_timer >= INCOME_INTERVAL) {
-      income_timer -= INCOME_INTERVAL;
-      const earned = structures.reduce((s, st) => s + (BUILD_SPECS[st.type].income || 0), 0);
-      if (earned > 0) { money += earned; notify(`Yapılardan +${earned} para`); }
-    }
-    if (shoot_cooldown > 0) shoot_cooldown--;
-    if (knife_cooldown > 0) knife_cooldown--;
-    if (missile_cooldown > 0) missile_cooldown--;
-    if (bomb_cooldown > 0) bomb_cooldown--;
-    if (tank.cooldown > 0) tank.cooldown--;
-    if (heli.cooldown > 0) heli.cooldown--;
-    if (ceasefire_timer > 0) ceasefire_timer--;
-    if (message_time > 0) message_time--;
-
-    if (!inside && player_health > 0) {
-      if (sunset_zone_active) {
-        if (keys["a"] || keys["arrowleft"]) sunset_x -= 2.2;
-        if (keys["d"] || keys["arrowright"]) sunset_x += 2.2;
-        sunset_x = Math.max(40, Math.min(WORLD - 40, sunset_x));
-        sunset_camera = Math.max(0, Math.min(WORLD - SW, sunset_x - SW / 2));
       } else {
-        if (drone_active) {
-          if (keys["a"] || keys["arrowleft"]) drone.x -= 3.5;
-          if (keys["d"] || keys["arrowright"]) drone.x += 3.5;
-          if (keys["w"] || keys["arrowup"]) drone.y -= 2.5;
-          if (keys["s"] || keys["arrowdown"]) drone.y += 2.5;
-          drone.x = Math.max(0, Math.min(WORLD, drone.x));
-          drone.y = Math.max(12, Math.min(GROUND - 10, drone.y));
-        } else if (tank.active) {
-          if (keys["a"] || keys["arrowleft"]) { tank.x -= 2; tank.dir = -1; }
-          if (keys["d"] || keys["arrowright"]) { tank.x += 2; tank.dir = 1; }
-          tank.x = Math.max(0, Math.min(WORLD - tank.w, tank.x));
-          player.x = cx(tank) - player.w / 2; player.y = tank.y - player.h;
-        } else if (heli.active) {
-          if (keys["a"] || keys["arrowleft"]) { heli.x -= 3.2; heli.dir = -1; }
-          if (keys["d"] || keys["arrowright"]) { heli.x += 3.2; heli.dir = 1; }
-          if (keys["w"] || keys["arrowup"]) heli.y -= 2.4;
-          if (keys["s"] || keys["arrowdown"]) heli.y += 2.4;
-          heli.x = Math.max(0, Math.min(WORLD - heli.w, heli.x));
-          heli.y = Math.max(14, Math.min(getHelipadSurfaceY(heli.x + heli.w / 2), heli.y));
-          player.x = heli.x + heli.w / 2 - player.w / 2; player.y = heli.y;
-        } else if (fly_mode) {
-          if (keys["a"] || keys["arrowleft"]) { player.x -= 3; facing = -1; }
-          if (keys["d"] || keys["arrowright"]) { player.x += 3; facing = 1; }
-          if (keys["w"] || keys["arrowup"]) player.y -= 3;
-          if (keys["s"] || keys["arrowdown"]) player.y += 3;
-          player.y = Math.max(14, Math.min(GROUND - player.h, player.y));
-        } else {
-          if (keys["a"] || keys["arrowleft"]) { player.x -= 2; facing = -1; }
-          if (keys["d"] || keys["arrowright"]) { player.x += 2; facing = 1; }
-          vel_y += 0.3; player.y += vel_y;
-          if (player.y + player.h >= GROUND) { player.y = GROUND - player.h; vel_y = 0; on_ground = true; }
-        }
-        player.x = Math.max(0, Math.min(WORLD - player.w, player.x));
-        const fx = drone_active ? drone.x : (heli.active ? heli.x + heli.w / 2 : (tank.active ? cx(tank) : cx(player)));
-        camera = Math.max(0, Math.min(WORLD - SW, fx - SW / 2));
-
-        // Civilians
-        for (const c of civilians) {
-          c.rect.x += c.dir * c.speed;
-          if (c.rect.x < 60) { c.rect.x = 60; c.dir = 1; }
-          if (c.rect.x > WORLD - 60) { c.rect.x = WORLD - 60; c.dir = -1; }
-        }
-        // Bullets
-        for (let i = bullets.length - 1; i >= 0; i--) {
-          const b = bullets[i];
-          b.x += (b.heavy ? 10 : 8) * b.dir;
-          let hit = false;
-          for (const e of enemies) {
-            if (e.health > 0 && collide(b, e.rect)) { e.health = Math.max(0, e.health - (b.heavy ? 50 : BULLET_DAMAGE)); hit = true; break; }
-          }
-          if (hit || b.x < 0 || b.x > WORLD) bullets.splice(i, 1);
-        }
-        for (let i = ally_bullets.length - 1; i >= 0; i--) {
-          const b = ally_bullets[i];
-          b.x += b.dir * 6;
-          let hit = false;
-          for (const e of enemies) {
-            if (e.health > 0 && collide(b, e.rect)) { e.health = Math.max(0, e.health - BULLET_DAMAGE); hit = true; break; }
-          }
-          if (hit || b.x < 0 || b.x > WORLD) ally_bullets.splice(i, 1);
-        }
-        for (let i = enemy_bullets.length - 1; i >= 0; i--) {
-          const b = enemy_bullets[i];
-          b.x += b.dir * 5;
-          if (collide(b, player)) {
-            player_health = Math.max(0, player_health - (tank.active || heli.active ? 5 : BULLET_DAMAGE));
-            enemy_bullets.splice(i, 1); continue;
-          }
-          let hit = false;
-          for (const a of allies) {
-            if (a.health > 0 && collide(b, a.rect)) { a.health = Math.max(0, a.health - BULLET_DAMAGE); hit = true; break; }
-          }
-          if (hit || b.x < 0 || b.x > WORLD) enemy_bullets.splice(i, 1);
-        }
-        // Bombs & Missiles
-        for (let i = bombs.length - 1; i >= 0; i--) {
-          const b = bombs[i];
-          if (b.life > 0) { if (--b.life <= 0) bombs.splice(i, 1); continue; }
-          b.vy += 0.25; b.y += b.vy;
-          if (b.y >= GROUND - 3) {
-            b.life = 14;
-            enemies.forEach(e => { if (e.health > 0 && Math.abs(cx(e.rect) - b.x) < 30) e.health = Math.max(0, e.health - 80); });
-          }
-        }
-        for (let i = missiles.length - 1; i >= 0; i--) {
-          const m = missiles[i];
-          if (m.life > 0) { if (--m.life <= 0) missiles.splice(i, 1); continue; }
-          m.x += 5;
-          for (const e of enemies) {
-            if (e.health > 0 && Math.abs(cx(e.rect) - m.x) < 18) { m.life = 12; e.health = 0; break; }
-          }
-          if (m.x > WORLD) missiles.splice(i, 1);
-        }
-        // Armies
-        const aliveE = enemies.filter(e => e.health > 0);
-        const aliveA = allies.filter(a => a.health > 0);
-        if (war_mode && ceasefire_timer <= 0) {
-          for (const a of aliveA) {
-            const t = aliveE.sort((x, y) => Math.abs(cx(x.rect) - cx(a.rect)) - Math.abs(cx(y.rect) - cx(a.rect)))[0];
-            if (t) {
-              const dx = cx(t.rect) - cx(a.rect);
-              a.facing = dx >= 0 ? 1 : -1;
-              if (Math.abs(dx) > 30) a.rect.x += a.facing;
-              if (Math.abs(dx) < 200 && --a.cooldown <= 0) {
-                ally_bullets.push({ x: cx(a.rect) + a.facing * 8, y: a.rect.y + 17, w: 5, h: 3, dir: a.facing });
-                a.cooldown = 75;
-              }
-            }
-          }
-          for (const e of aliveE) {
-            const t = aliveA[0] ? aliveA[0].rect : player;
-            const dx = cx(t) - cx(e.rect);
-            e.facing = dx >= 0 ? 1 : -1;
-            if (Math.abs(dx) > 65) e.rect.x += e.facing;
-            if (Math.abs(dx) < 210 && --e.cooldown <= 0) {
-              enemy_bullets.push({ x: cx(e.rect) + e.facing * 8, y: e.rect.y + 17, w: 5, h: 3, dir: e.facing });
-              e.cooldown = 80;
-            }
-          }
+        e.x += e.dir * 0.6;
+        if (mission && (e.x < mission.zoneX - 40 || e.x > mission.zoneX + mission.zoneW + 40)) {
+          e.dir *= -1;
         }
       }
     }
-  }
 
-  function drawSoldier(r, team, health, isPlayer = false) {
-    const x = r.x - camera, y = r.y;
-    if (x < -30 || x > SW + 30) return;
-    fillRect("#2b3727", x + 3, y + 22, 5, 8);
-    fillRect("#2b3727", x + 10, y + 22, 5, 8);
-    fillRect("#465b35", x + 3, y + 11, 11, 13);
-    fillRect("#c69e77", x + 4, y + 3, 10, 9);
-    fillRect("#334c2b", x + 3, y, 12, 5);
-    if (team === "ukraine") { fillRect("#2359b4", x + 6, y + 15, 5, 2); fillRect("#f0ca37", x + 6, y + 17, 5, 2); }
-    else { fillRect("#ebebeb", x + 6, y + 14, 5, 2); fillRect("#2846b4", x + 6, y + 16, 5, 2); fillRect("#be2d2d", x + 6, y + 18, 5, 2); }
-    healthbar(x, y, health, team === "ukraine" ? GREEN : RED);
-  }
-
-  function drawStructure(btype, r, isBp = false) {
-    const x = r.x - camera;
-    if (x + r.w < -40 || x > SW + 40) return;
-    const s = BUILD_SPECS[btype];
-    if (isBp) {
-      fillRect("rgba(55,165,245,0.3)", x, r.y, r.w, r.h);
-      strokeRect("#6ed7ff", x, r.y, r.w, r.h);
-      return;
+    // Friendly bullets
+    for (let i = bullets.length - 1; i >= 0; i--) {
+      const b = bullets[i];
+      b.x += b.vx;
+      b.y += (b.vy || 0);
+      let hit = false;
+      for (let j = enemies.length - 1; j >= 0; j--) {
+        const e = enemies[j];
+        if (rectHit(b, e)) {
+          e.hp -= b.dmg;
+          hit = true;
+          spawnBurst(b.x, b.y, "#ff7666", 5);
+          if (e.hp <= 0) {
+            spawnBurst(e.x + e.w / 2, e.y + e.h / 2, "#ffd166", 12);
+            state.money += 25;
+            state.score += 25;
+            enemies.splice(j, 1);
+            if (enemies.length === 0 && mission) {
+              notify(`Bölge temizlendi! Ödülü almak için yeşil alanda [E] bas (+${mission.reward}$).`);
+            }
+          }
+          break;
+        }
+      }
+      if (hit || b.x < 0 || b.x > WORLD_W || b.y > GROUND) bullets.splice(i, 1);
     }
-    if (btype === "H_PIST") {
-      fillRect("#373c41", x, r.y + r.h - 3, r.w, 3);
-      fillRect("#52585f", x + 2, r.y, r.w - 4, r.h - 3);
-      return;
+
+    // Enemy bullets
+    for (let i = enemyBullets.length - 1; i >= 0; i--) {
+      const eb = enemyBullets[i];
+      eb.x += eb.vx;
+      if (state.hp > 0 && rectHit(eb, player)) {
+        state.hp = Math.max(0, state.hp - eb.dmg);
+        spawnBurst(eb.x, eb.y, "#ff4d4d", 6);
+        enemyBullets.splice(i, 1);
+        if (state.hp <= 0) notify("Vuruldun! Yeniden başlamak için Sıfırla butonuna bas.");
+        continue;
+      }
+      if (eb.x < 0 || eb.x > WORLD_W) enemyBullets.splice(i, 1);
     }
-    fillRect(s.color, x, r.y + 6, r.w, r.h - 6);
-    fillRect(s.roof, x - 2, r.y, r.w + 4, 7);
+
+    // Particles
+    for (let i = particles.length - 1; i >= 0; i--) {
+      const p = particles[i];
+      p.x += p.vx;
+      p.y += p.vy;
+      p.vy += 0.12;
+      if (--p.life <= 0) particles.splice(i, 1);
+    }
   }
 
-  function drawSunsetZone() {
-    const g = ctx.createLinearGradient(0, 0, 0, GROUND);
-    g.addColorStop(0, "rgb(44,22,74)");
-    g.addColorStop(0.55, "rgb(132,54,128)");
-    g.addColorStop(1, "rgb(232,118,152)");
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, SW, GROUND);
-    const sx = 345 - (Math.floor(sunset_camera / 10) % 120);
-    ctx.fillStyle = "rgb(245,145,185)"; ctx.beginPath(); ctx.arc(sx, 148, 32, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = "rgb(252,185,205)"; ctx.beginPath(); ctx.arc(sx, 148, 20, 0, Math.PI * 2); ctx.fill();
-    fillRect("rgb(54,34,72)", 0, GROUND, SW, SH - GROUND);
-    fillRect("rgb(240,145,175)", 0, GROUND, SW, 1);
-    const px = sunset_x - sunset_camera, py = GROUND - 30;
-    fillRect("rgb(48,26,64)", px + 3, py + 3, 9, 27);
-    drawText("SUNSET ZONE [Z]", 8, 8, "#ffcde6");
-    drawText("A/D MOVE | Z/ESC EXIT", 8, 20, "#ebb9dc");
-  }
-
-  function drawMap() {
-    const mx = 24, my = 34, mw = 432, mh = 174;
-    fillRect("#0e161c", mx, my, mw, mh);
-    strokeRect(WHITE, mx, my, mw, mh);
-    const ix = mx + 8, iy = my + 22, iw = mw - 16, ih = mh - 34;
-    const wxToMx = wx => ix + (Math.max(0, Math.min(WORLD, wx)) / WORLD) * iw;
-    for (let px = 0; px < iw; px += 4) {
-      const wx = ((px + 2) / iw) * WORLD;
-      const near = flags.reduce((a, b) => Math.abs(b[0] - wx) < Math.abs(a[0] - wx) ? b : a, flags[0]);
-      fillRect(near[1] === "ukraine" ? "#2da54b" : "#b93230", ix + px, iy, 4, ih);
-    }
-    const ry = iy + ih / 2;
-    fillRect("#44484a", ix, ry - 2, iw, 5);
-    const pmx = wxToMx(sunset_zone_active ? sunset_x : cx(player));
-    ctx.fillStyle = YELLOW; ctx.beginPath(); ctx.arc(pmx, ry, 4, 0, Math.PI * 2); ctx.fill();
-    drawText("TOP-DOWN TERRITORY MAP [M]", mx + 8, my + 7, WHITE);
-    drawText("M / ESC: CLOSE", mx + 345, my + 7, YELLOW);
+  function drawSoldier(x, y, w, h, bodyColor, hatColor, facing) {
+    const sx = x - state.camera;
+    ctx.fillStyle = "#1f2a33";
+    ctx.fillRect(sx + 3, y + h - 10, 4, 10);
+    ctx.fillRect(sx + w - 7, y + h - 10, 4, 10);
+    ctx.fillStyle = bodyColor;
+    ctx.fillRect(sx + 2, y + 11, w - 4, 13);
+    ctx.fillStyle = "#dfb38a";
+    ctx.fillRect(sx + 4, y + 3, w - 8, 8);
+    ctx.fillStyle = hatColor;
+    ctx.fillRect(sx + 2, y, w - 4, 4);
+    ctx.fillStyle = "#2b3036";
+    const gx = facing === 1 ? sx + w - 2 : sx - 6;
+    ctx.fillRect(gx, y + 15, 8, 3);
   }
 
   function draw() {
-    if (sunset_zone_active) {
-      drawSunsetZone();
-      if (map_open) drawMap();
-      return;
-    }
-    if (inside) {
-      fillRect("#313635", 0, 0, SW, SH);
-      fillRect("#262a29", 40, 75, 400, 120);
-      drawText(`INSIDE ${building || "BUILDING"} (E: EXIT, F: USE)`, 8, 8, WHITE);
-      if (map_open) drawMap();
-      return;
-    }
+    // Sky & distant hills
+    const sky = ctx.createLinearGradient(0, 0, 0, GROUND);
+    sky.addColorStop(0, "#152232");
+    sky.addColorStop(1, "#2a4359");
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, W, GROUND);
 
-    ctx.fillStyle = getSkyColor();
-    ctx.fillRect(0, 0, SW, SH);
-    if (isNight()) {
-      ctx.fillStyle = "#e6e6cd";
-      for (let i = 0; i < 40; i++) ctx.fillRect((i * 83) % SW, (i * 47) % 145, 1, 1);
-    }
-    fillRect("#416937", 0, GROUND, SW, SH - GROUND);
-
-    // Capitals
-    fillRect("#737d78", ukraine_capital.x - camera, ukraine_capital.y + 20, ukraine_capital.w, 55);
-    fillRect("#7d7069", russia_capital.x - camera, russia_capital.y + 20, russia_capital.w, 55);
-
-    // Trees
-    for (const tx of trees) {
-      const sx = tx - camera;
-      if (sx > -40 && sx < SW + 40) {
-        fillRect("#5b3922", sx + 13, GROUND - 31, 9, 30);
-        fillRect("#193c23", sx + 4, GROUND - 62, 26, 24);
-      }
+    ctx.fillStyle = "#1d3142";
+    for (let i = 0; i < 12; i++) {
+      const hx = i * 240 - (state.camera * 0.25) % 240;
+      ctx.beginPath();
+      ctx.arc(hx, GROUND, 95, Math.PI, 0);
+      ctx.fill();
     }
 
-    // Structures & Blueprints
-    for (const st of structures) drawStructure(st.type, st.rect, false);
-    for (const bp of blueprints) drawStructure(bp.type, bp.rect, true);
+    // Ground
+    ctx.fillStyle = "#2b4c35";
+    ctx.fillRect(0, GROUND, W, H - GROUND);
+    ctx.fillStyle = "#3c6949";
+    ctx.fillRect(0, GROUND, W, 5);
 
-    // Flags
-    for (const [fx, c] of flags) {
-      const sx = fx - camera;
-      if (sx > -30 && sx < SW + 30) {
-        fillRect("#373026", sx, GROUND - 60, 2, 60);
-        if (c === "ukraine") { fillRect("#235fbe", sx + 2, GROUND - 60, 20, 6); fillRect("#f0cd37", sx + 2, GROUND - 54, 20, 6); }
-        else { fillRect("#ebebeb", sx + 2, GROUND - 60, 20, 4); fillRect("#2846b4", sx + 2, GROUND - 56, 20, 4); fillRect("#be2d2d", sx + 2, GROUND - 52, 20, 4); }
-      }
+    // Base camp at start
+    const baseX = 70 - state.camera;
+    if (baseX > -140 && baseX < W + 140) {
+      ctx.fillStyle = "#394854";
+      ctx.fillRect(baseX, GROUND - 48, 85, 48);
+      ctx.fillStyle = "#526878";
+      ctx.fillRect(baseX - 4, GROUND - 54, 93, 7);
+      ctx.fillStyle = "#9bd1ff";
+      ctx.font = "10px Consolas, monospace";
+      ctx.fillText("ÜS BÖLGESİ", baseX + 12, GROUND - 32);
     }
 
-    // Hut, Bunker, Missile base
-    fillRect("#684126", hut.x - camera, hut.y + 12, 75, 31);
-    fillRect("#484e4b", bunker.x - camera, bunker.y + 8, 90, 22);
-    fillRect("#414141", missile_base.x - camera, missile_base.y + 12, 55, 18);
-
-    // Tank & Heli
-    fillRect("#2a2e28", tank.x - camera, tank.y + tank.h - 6, tank.w, 6);
-    fillRect("#485f37", tank.x - camera + 3, tank.y + 5, tank.w - 6, 9);
-    fillRect("#4b6944", heli.x - camera, heli.y + 3, heli.w, heli.h - 5);
-
-    // Civilians & Soldiers
-    for (const c of civilians) {
-      const sx = c.rect.x - camera;
-      if (sx > -20 && sx < SW + 20) {
-        fillRect(c.shirt, sx + 2, c.rect.y + 9, 8, 9);
-        fillRect("#c69e77", sx + 3, c.rect.y + 2, 6, 7);
-      }
-    }
-    allies.forEach(a => { if (a.health > 0) drawSoldier(a.rect, "ukraine", a.health); });
-    enemies.forEach(e => { if (e.health > 0) drawSoldier(e.rect, "russia", e.health); });
-    if (!tank.active && !heli.active) drawSoldier(player, "ukraine", player_health, true);
-
-    bullets.forEach(b => fillRect(YELLOW, b.x - camera, b.y, b.w, b.h));
-    ally_bullets.forEach(b => fillRect("#78c8ff", b.x - camera, b.y, b.w, b.h));
-    enemy_bullets.forEach(b => fillRect(RED, b.x - camera, b.y, b.w, b.h));
-    missiles.forEach(m => fillRect(m.life > 0 ? YELLOW : "#bebebe", m.x - camera, m.y, 12, 5));
-    bombs.forEach(b => fillRect(b.life > 0 ? YELLOW : "#282a2d", b.x - camera, b.y, 4, 7));
-
-    // Placement Ghost
-    if ((build_mode || blueprint_mode) && mouseY < 210) {
-      const s = BUILD_SPECS[selected_build_type];
-      const wx = Math.max(0, Math.min(WORLD - s.w, Math.floor(mouseX + camera - s.w / 2)));
-      drawStructure(selected_build_type, { x: wx, y: GROUND - s.h, w: s.w, h: s.h }, true);
+    // Mission zone
+    if (mission) {
+      const zx = mission.zoneX - state.camera;
+      ctx.fillStyle = enemies.length === 0 ? "rgba(67, 214, 122, 0.22)" : "rgba(235, 175, 52, 0.14)";
+      ctx.fillRect(zx, GROUND - 120, mission.zoneW, 120);
+      ctx.strokeStyle = enemies.length === 0 ? "#43d67a" : "#ebaf34";
+      ctx.strokeRect(zx + 0.5, GROUND - 120.5, mission.zoneW - 1, 119);
+      ctx.fillStyle = "#eef3f0";
+      ctx.font = "11px Consolas, monospace";
+      ctx.fillText(
+        enemies.length === 0 ? `TESLİM İÇİN [E] (+${mission.reward}$)` : `GÖREV ALANI (${enemies.length} DÜŞMAN)`,
+        zx + 8, GROUND - 134
+      );
     }
 
-    // HUD Buttons
-    fillRect(drone_active ? "#3c5fa0" : "#2d4169", 8, 46, 32, 22); drawText("DRN", 14, 53);
-    fillRect("#af2323", 8, 72, 32, 22); drawText("MSL", 14, 79);
-    fillRect(war_mode ? "#aa2d2d" : "#464646", 8, 98, 32, 22); drawText("WAR", 14, 105);
-    fillRect("#2d7d4b", 8, 124, 32, 22); drawText("PCE", 14, 131);
-
-    drawText("PRESIDENT: YOU", 8, 8, WHITE);
-    drawText("HEALTH: " + player_health, 8, 20, GREEN);
-    drawText(`AMMO: ${ammo}  MED: ${medkits}`, 8, 32, WHITE);
-    if (fly_mode) drawText("FLY: ON", 115, 8, YELLOW);
-
-    const h = Math.floor(game_minutes / 60), m = Math.floor(game_minutes % 60);
-    drawText(`DAY ${day_number}`, 420, 7, YELLOW);
-    drawText(`${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`, 420, 18, WHITE);
-
-    // Money & Inventory & Build
-    fillRect("#161918", 8, 246, 86, 20); strokeRect(GREEN, 8, 246, 86, 20);
-    drawText("MONEY: " + money, 14, 252, GREEN);
-    inventory.forEach((it, i) => {
-      const x = 150 + i * 46, col = selected === i + 1 ? YELLOW : WHITE;
-      fillRect("#161918", x, 242, 42, 25); strokeRect(col, x, 242, 42, 25);
-      drawText(String(i + 1), x + 3, 244, col); drawText(it, x + 10, 252, WHITE, 6);
+    // Allies & Drones
+    allies.forEach(a => drawSoldier(a.x, a.y, a.w, a.h, "#3d7a55", "#29543a", a.facing));
+    drones.forEach(d => {
+      const dx = d.x - state.camera;
+      ctx.fillStyle = "#dce7f0";
+      ctx.fillRect(dx, d.y, d.w, d.h);
+      ctx.fillStyle = "#37d255";
+      ctx.fillRect(dx + 8, d.y + 3, 6, 4);
+      ctx.fillStyle = "#8aa2b8";
+      ctx.fillRect(dx - 4, d.y - 2, d.w + 8, 2);
     });
-    fillRect("#161918", 420, 246, 52, 20); strokeRect(build_menu_open ? YELLOW : WHITE, 420, 246, 52, 20);
-    drawText("BUILD", 432, 252, build_menu_open ? YELLOW : WHITE);
 
-    if (build_menu_open) {
-      const { barX, barY, barW, barH, slots } = getBuildSlots();
-      fillRect("#101418", barX, barY, barW, barH); strokeRect(YELLOW, barX, barY, barW, barH);
-      for (const s of slots) {
-        fillRect("#30363e", s.x, s.y, s.w, s.h); strokeRect("#8c96a0", s.x, s.y, s.w, s.h);
-        drawText(s.lbl, s.x + 2, s.y + 4, WHITE, 6);
-      }
+    // Enemies
+    enemies.forEach(e => {
+      drawSoldier(e.x, e.y, e.w, e.h, "#9c3d38", "#6b2420", e.dir);
+      const ex = e.x - state.camera;
+      ctx.fillStyle = "#181818";
+      ctx.fillRect(ex - 2, e.y - 8, 22, 4);
+      ctx.fillStyle = "#ff4d4d";
+      ctx.fillRect(ex - 1, e.y - 7, Math.max(0, Math.floor(20 * e.hp / e.maxHp)), 2);
+    });
+
+    // Player
+    if (state.hp > 0) {
+      drawSoldier(player.x, player.y, player.w, player.h, "#3c8c64", "#275e42", player.facing);
     }
 
-    // Chat
-    if (!chat_open) {
-      fillRect("#161918", 362, 246, 52, 20); strokeRect(WHITE, 362, 246, 52, 20);
-      drawText(`CHAT(${chat_unread || "C"})`, 366, 252, WHITE, 7);
-    } else {
-      fillRect("rgba(8,12,18,0.88)", 330, 44, 150, 166); strokeRect("#78828c", 330, 44, 150, 166);
-      drawText("MOSCOW AI", 334, 47, YELLOW);
-      let y = 64;
-      for (const m of chat_log.slice(-11)) {
-        const col = m.who === "you" ? "#96c8ff" : (m.who === "ai" ? "#f0968c" : YELLOW);
-        drawText(`${m.who.toUpperCase()}: ${m.text.slice(0, 24)}`, 334, y, col, 6);
-        y += 10;
-      }
-      fillRect("#282e34", 333, 192, 144, 15); strokeRect(chat_typing ? YELLOW : "#5a6064", 333, 192, 144, 15);
-      drawText(chat_typing ? `> ${chat_input}_` : "ENTER: TYPE  C: CLOSE", 336, 196, WHITE, 6);
+    // Bullets & Particles
+    bullets.forEach(b => {
+      ctx.fillStyle = b.from === "drone" ? "#66e0ff" : "#ffd166";
+      ctx.fillRect(b.x - state.camera, b.y, b.w, b.h);
+    });
+    enemyBullets.forEach(eb => {
+      ctx.fillStyle = "#ff4d4d";
+      ctx.fillRect(eb.x - state.camera, eb.y, eb.w, eb.h);
+    });
+    particles.forEach(p => {
+      ctx.fillStyle = p.color;
+      ctx.fillRect(p.x - state.camera, p.y, 3, 3);
+    });
+
+    // Top HUD
+    ctx.fillStyle = "rgba(10, 15, 22, 0.82)";
+    ctx.fillRect(8, 8, W - 16, 44);
+    ctx.strokeStyle = "#314354";
+    ctx.strokeRect(8.5, 8.5, W - 17, 43);
+
+    ctx.font = "12px Consolas, monospace";
+    ctx.fillStyle = "#52e088";
+    ctx.fillText(`PARA: ${state.money}$`, 18, 16);
+    ctx.fillStyle = state.hp > 35 ? "#eef3f0" : "#ff6666";
+    ctx.fillText(`CAN: ${state.hp}%`, 125, 16);
+    ctx.fillStyle = "#9ad0ff";
+    ctx.fillText(`ASKER: ${allies.length}  DRONE: ${drones.length}`, 215, 16);
+    ctx.fillStyle = "#ffd166";
+    ctx.fillText(`BİTEN GÖREV: ${state.completedMissions}`, 435, 16);
+
+    if (mission) {
+      ctx.fillStyle = "#cfe2f3";
+      ctx.fillText(`AKTİF: ${mission.title} (Ödül: ${mission.reward}$)`, 18, 34);
     }
 
-    if (map_open) drawMap();
-    if (player_health <= 0) drawText("MISSION FAILED (R: RESTART)", 130, 100, RED, 14, true);
-    if (message_time > 0) drawOutlinedText(message, SW / 2, 162, WHITE);
+    // Center notification
+    if (state.msgTimer > 0 && state.message) {
+      ctx.font = "12px Consolas, monospace";
+      const tw = ctx.measureText(state.message).width;
+      const bx = (W - tw) / 2 - 12;
+      ctx.fillStyle = "rgba(12, 18, 25, 0.88)";
+      ctx.fillRect(bx, 64, tw + 24, 24);
+      ctx.strokeStyle = "#ffd166";
+      ctx.strokeRect(bx + 0.5, 64.5, tw + 23, 23);
+      ctx.fillStyle = "#eef3f0";
+      ctx.fillText(state.message, bx + 12, 70);
+    }
   }
 
-  let last = performance.now();
-  function loop(now) {
-    const dt = Math.min(0.05, (now - last) / 1000);
-    last = now;
-    update(dt);
-    draw();
-    requestAnimationFrame(loop);
-  }
+  window.addEventListener("keydown", e => {
+    const k = e.key.toLowerCase();
+    if (["arrowup", "arrowdown", "arrowleft", "arrowright", " "].includes(k)) e.preventDefault();
+    keys[k] = true;
+    if (k === "f") shootPlayer();
+    if (k === "e") interactMission();
+  });
+  window.addEventListener("keyup", e => { keys[e.key.toLowerCase()] = false; });
 
-  seedInitial();
-  chatAdd("sys", "ENTER ile yaz (/fly, /troops)");
-  requestAnimationFrame(loop);
+  canvas.addEventListener("mousedown", e => {
+    if (e.button === 0) shootPlayer();
+  });
+
+  document.getElementById("btnMission").addEventListener("click", spawnMission);
+  document.getElementById("btnHireSoldier").addEventListener("click", hireSoldier);
+  document.getElementById("btnHireDrone").addEventListener("click", hireDrone);
+  document.getElementById("btnReset").addEventListener("click", resetAll);
+
+  spawnMission();
+  setInterval(() => { update(); draw(); }, 1000 / 60);
 })();
 </script>
 </body>
