@@ -72,12 +72,12 @@
       <div class="btns">
         <button class="accent" id="btnMission">Yeni Görev Başlat</button>
         <button id="btnHireSoldier">Asker Al (120$)</button>
-        <button id="btnHireDrone">Drone Al (200$)</button>
+        <button id="btnHireDrone">Kamikaze Drone Al (200$)</button>
         <button id="btnFullscreen">Tam Ekran (F11)</button>
         <button id="btnReset">Sıfırla</button>
       </div>
       <div class="hint">
-        <b>A/D</b> veya <b>←/→</b>: Yürü · <b>W/↑</b> veya <b>SPACE</b>: Zıpla · <b>F</b> veya <b>Sol Tık</b>: Ateş · <b>E</b>: Görev Noktasında Teslim/Etkileşim
+        <b>A/D/W/S</b> veya <b>Oklar</b>: Hareket/Drone · <b>1-4</b>: Envanter (1:Silah 2:Bıçak 3:Medkit 4:Kamikaze Drone) · <b>F/Tık</b>: Saldır/Kullan · <b>E</b>: Market/Görev
       </div>
     </div>
   </div>
@@ -90,8 +90,9 @@
 
   const W = canvas.width;
   const H = canvas.height;
-  const GROUND = Math.floor(H * 0.81);
+  const GROUND = Math.floor(H * 0.78);
   const WORLD_W = 2400;
+  const MARKET = { x: 255, y: GROUND - 56, w: 104, h: 56 };
 
   const state = {
     money: 150,
@@ -100,8 +101,14 @@
     camera: 0,
     score: 0,
     completedMissions: 0,
-    message: "Saha hazır. A/D ile ilerle, yeşil görev bölgesine git ve düşmanları temizle!",
-    msgTimer: 240
+    selectedSlot: 1, // 1: SILAH, 2: BICAK, 3: MEDKIT, 4: DRONE
+    hasKnife: false,
+    medkits: 1,
+    dronesStock: 0,
+    activeDrone: null, // { x, y, vx, vy, explodeTimer }
+    shopOpen: false,
+    message: "Marketten [E] bıçak/medkit al, [1-4] ile seç! Düşmanları vur veya kamikaze drone uçur.",
+    msgTimer: 260
   };
 
   const player = {
@@ -113,18 +120,17 @@
     vy: 0,
     facing: 1,
     onGround: true,
-    cooldown: 0
+    cooldown: 0,
+    slashTimer: 0
   };
 
   let mission = null;
   let missionIndex = 0;
   const allies = [];
-  const drones = [];
   const enemies = [];
   const bullets = [];
   const enemyBullets = [];
   const particles = [];
-
   const keys = {};
 
   function notify(txt, sec = 3.5) {
@@ -135,7 +141,7 @@
   function spawnMission() {
     missionIndex++;
     enemies.length = 0;
-    const targetX = Math.min(WORLD_W - 220, 620 + ((missionIndex * 360) % 1400));
+    const targetX = Math.min(WORLD_W - 220, 650 + ((missionIndex * 360) % 1400));
     const reward = 140 + missionIndex * 35;
     const count = Math.min(7, 2 + Math.floor(missionIndex * 0.8));
 
@@ -148,7 +154,7 @@
         hp: 45 + missionIndex * 10,
         maxHp: 45 + missionIndex * 10,
         dir: -1,
-        cooldown: 45 + i * 20
+        cooldown: 40 + i * 18
       });
     }
 
@@ -157,8 +163,7 @@
       title: `Görev #${missionIndex}: Sektör Temizliği`,
       zoneX: targetX,
       zoneW: 190,
-      reward,
-      cleared: false
+      reward
     };
     notify(`Yeni görev: ${mission.title} — Ödül: ${reward}$`);
   }
@@ -174,24 +179,142 @@
       h: 32,
       hp: 80,
       facing: player.facing,
-      cooldown: 30
+      cooldown: 16
     });
-    notify(`Yeni müttefik asker katıldı (-${cost}$). Toplam asker: ${allies.length}`);
+    notify(`Yeni asker katıldı (-${cost}$). Toplam asker: ${allies.length}`);
   }
 
-  function hireDrone() {
+  function buyDrone() {
     const cost = 200;
-    if (state.money < cost) return notify(`Yetersiz para! Drone için ${cost}$ gerekli.`);
+    if (state.money < cost) return notify(`Yetersiz para! Kamikaze drone için ${cost}$ gerekli.`);
     state.money -= cost;
-    drones.push({
-      x: player.x + (drones.length * 36 - 18),
-      y: 150 + (drones.length % 3) * 24,
+    state.dronesStock++;
+    state.selectedSlot = 4;
+    notify(`Kamikaze drone alındı (-${cost}$). [4] seçip [F/Tık] ile uçur!`);
+  }
+
+  function buyKnife() {
+    const cost = 75;
+    if (state.hasKnife) return notify("Zaten bıçağın var!");
+    if (state.money < cost) return notify(`Yetersiz para! Bıçak ${cost}$.`);
+    state.money -= cost;
+    state.hasKnife = true;
+    state.selectedSlot = 2;
+    notify(`Bıçak satın alındı (-${cost}$). [2] ile bıçağı kuşan!`);
+  }
+
+  function buyMedkit() {
+    const cost = 50;
+    if (state.money < cost) return notify(`Yetersiz para! Medkit ${cost}$.`);
+    state.money -= cost;
+    state.medkits++;
+    state.selectedSlot = 3;
+    notify(`Medkit satın alındı (-${cost}$). [3] seçip [F] ile sağlığını doldur!`);
+  }
+
+  function launchKamikazeDrone() {
+    if (state.activeDrone) {
+      detonateDrone(state.activeDrone);
+      return;
+    }
+    if (state.dronesStock <= 0) {
+      return notify("Kamikaze drone yok! Marketten veya butondan 200$'a al.");
+    }
+    state.dronesStock--;
+    state.activeDrone = {
+      x: player.x + player.facing * 16,
+      y: player.y - 12,
       w: 22,
-      h: 10,
-      cooldown: 25,
-      bobPhase: drones.length * 1.3
+      h: 11,
+      vx: player.facing * 3.8,
+      vy: 0
+    };
+    notify("Kamikaze drone havada! WASD/Oklar ile yönlendir, [F/Tık] ile patlat veya hedefe çarp!");
+  }
+
+  function detonateDrone(d) {
+    if (!d) return;
+    const bx = d.x + d.w / 2;
+    const by = d.y + d.h / 2;
+    spawnBurst(bx, by, "#ff9f43", 22);
+    spawnBurst(bx, by, "#ff4d4d", 14);
+    for (let i = enemies.length - 1; i >= 0; i--) {
+      const e = enemies[i];
+      const dist = Math.hypot((e.x + e.w / 2) - bx, (e.y + e.h / 2) - by);
+      if (dist <= 115) {
+        damageEnemy(i, 95);
+      }
+    }
+    state.activeDrone = null;
+    notify("Kamikaze drone patladı!");
+  }
+
+  function damageEnemy(idx, dmg) {
+    const e = enemies[idx];
+    if (!e) return;
+    e.hp -= dmg;
+    spawnBurst(e.x + e.w / 2, e.y + 14, "#ff7666", 6);
+    if (e.hp <= 0) {
+      spawnBurst(e.x + e.w / 2, e.y + e.h / 2, "#ffd166", 12);
+      state.money += 25;
+      state.score += 25;
+      enemies.splice(idx, 1);
+      if (enemies.length === 0 && mission) {
+        notify(`Bölge temizlendi! Ödül için yeşil alanda [E] bas (+${mission.reward}$).`);
+      }
+    }
+  }
+
+  function useSlotAction() {
+    if (state.hp <= 0) return;
+
+    // 4: Kamikaze Drone
+    if (state.selectedSlot === 4) {
+      launchKamikazeDrone();
+      return;
+    }
+
+    // 3: Medkit
+    if (state.selectedSlot === 3) {
+      if (state.medkits <= 0) return notify("Medkit kalmadı! Marketten 50$'a alabilirsin.");
+      if (state.hp >= state.maxHp) return notify("Sağlığın zaten tam!");
+      state.medkits--;
+      state.hp = Math.min(state.maxHp, state.hp + 40);
+      spawnBurst(player.x + player.w / 2, player.y + 16, "#52e088", 10);
+      return notify("Medkit kullanıldı! +40 Can");
+    }
+
+    // 2: Bıçak (yakın menzil)
+    if (state.selectedSlot === 2) {
+      if (!state.hasKnife) return notify("Bıçağın yok! Marketten 75$'a alabilirsin.");
+      if (player.cooldown > 0) return;
+      player.cooldown = 16;
+      player.slashTimer = 8;
+      const reachX = player.facing === 1 ? player.x + player.w : player.x - 36;
+      const reachRect = { x: reachX, y: player.y, w: 36, h: player.h };
+      let hitAny = false;
+      for (let i = enemies.length - 1; i >= 0; i--) {
+        if (rectHit(reachRect, enemies[i])) {
+          damageEnemy(i, 45);
+          hitAny = true;
+        }
+      }
+      if (!hitAny) notify("Bıçak sallandı — düşmana yaklaş!");
+      return;
+    }
+
+    // 1: Silah
+    if (player.cooldown > 0) return;
+    bullets.push({
+      x: player.x + (player.facing === 1 ? player.w : -7),
+      y: player.y + 15,
+      w: 8,
+      h: 3,
+      vx: player.facing * 8.2,
+      from: "player",
+      dmg: 25
     });
-    notify(`Destek drone'u konuşlandırıldı (-${cost}$). Toplam drone: ${drones.length}`);
+    player.cooldown = 13;
   }
 
   function toggleFullscreen() {
@@ -208,6 +331,12 @@
     state.camera = 0;
     state.score = 0;
     state.completedMissions = 0;
+    state.selectedSlot = 1;
+    state.hasKnife = false;
+    state.medkits = 1;
+    state.dronesStock = 0;
+    state.activeDrone = null;
+    state.shopOpen = false;
     missionIndex = 0;
     player.x = 120;
     player.y = GROUND - player.h;
@@ -215,26 +344,11 @@
     player.vy = 0;
     player.onGround = true;
     allies.length = 0;
-    drones.length = 0;
     bullets.length = 0;
     enemyBullets.length = 0;
     particles.length = 0;
     spawnMission();
-    notify("Oyun sıfırlandı. Yeni asker olarak göreve başla!");
-  }
-
-  function shootPlayer() {
-    if (player.cooldown > 0 || state.hp <= 0) return;
-    bullets.push({
-      x: player.x + (player.facing === 1 ? player.w : -6),
-      y: player.y + 15,
-      w: 7,
-      h: 3,
-      vx: player.facing * 7.5,
-      from: "player",
-      dmg: 25
-    });
-    player.cooldown = 14;
+    notify("Oyun sıfırlandı!");
   }
 
   function spawnBurst(wx, wy, color, n = 8) {
@@ -255,15 +369,21 @@
     return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
   }
 
-  function interactMission() {
+  function nearMarket() {
+    return Math.abs((player.x + player.w / 2) - (MARKET.x + MARKET.w / 2)) < 75;
+  }
+
+  function interactE() {
+    if (nearMarket()) {
+      state.shopOpen = !state.shopOpen;
+      notify(state.shopOpen ? "Market açıldı! Bıçak (75$) veya Medkit (50$) alabilirsin." : "Market kapatıldı.");
+      return;
+    }
+    state.shopOpen = false;
     if (!mission) return;
     const inZone = player.x + player.w >= mission.zoneX && player.x <= mission.zoneX + mission.zoneW;
-    if (!inZone) {
-      return notify("Görev alanına (yeşil bölge) ulaşmalısın!");
-    }
-    if (enemies.length > 0) {
-      return notify(`Önce bölgedeki ${enemies.length} düşmanı etkisiz hale getir!`);
-    }
+    if (!inZone) return notify("Görev alanına (yeşil bölge) git veya markete [E] yaklaş!");
+    if (enemies.length > 0) return notify(`Önce bölgedeki ${enemies.length} düşmanı temizle!`);
     state.money += mission.reward;
     state.score += mission.reward;
     state.completedMissions++;
@@ -275,11 +395,30 @@
   function update() {
     if (state.msgTimer > 0) state.msgTimer--;
     if (player.cooldown > 0) player.cooldown--;
+    if (player.slashTimer > 0) player.slashTimer--;
+    if (!nearMarket()) state.shopOpen = false;
 
-    if (state.hp > 0) {
+    // Kamikaze drone kontrolü (oyuncu kontrolünde)
+    if (state.activeDrone) {
+      const d = state.activeDrone;
+      d.vx = 0;
+      d.vy = 0;
+      if (keys["a"] || keys["arrowleft"]) d.vx = -4.0;
+      if (keys["d"] || keys["arrowright"]) d.vx = 4.0;
+      if (keys["w"] || keys["arrowup"]) d.vy = -3.2;
+      if (keys["s"] || keys["arrowdown"]) d.vy = 3.2;
+
+      d.x = Math.max(0, Math.min(WORLD_W - d.w, d.x + d.vx));
+      d.y = Math.max(30, Math.min(GROUND - d.h, d.y + d.vy));
+
+      const hitEnemy = enemies.some(e => rectHit(d, e));
+      if (hitEnemy || d.y + d.h >= GROUND) {
+        detonateDrone(d);
+      }
+    } else if (state.hp > 0) {
       player.vx = 0;
-      if (keys["a"] || keys["arrowleft"]) { player.vx = -3.2; player.facing = -1; }
-      if (keys["d"] || keys["arrowright"]) { player.vx = 3.2; player.facing = 1; }
+      if (keys["a"] || keys["arrowleft"]) { player.vx = -3.3; player.facing = -1; }
+      if (keys["d"] || keys["arrowright"]) { player.vx = 3.3; player.facing = 1; }
 
       if ((keys["w"] || keys["arrowup"] || keys[" "]) && player.onGround) {
         player.vy = -7.8;
@@ -298,69 +437,50 @@
       player.x = Math.max(20, Math.min(WORLD_W - player.w - 20, player.x));
     }
 
-    state.camera = Math.max(0, Math.min(WORLD_W - W, player.x - W * 0.35));
+    const focusX = state.activeDrone ? state.activeDrone.x + state.activeDrone.w / 2 : player.x;
+    state.camera = Math.max(0, Math.min(WORLD_W - W, focusX - W * 0.35));
 
+    // Müttefik askerler takip eder ve düşmanlara ateş eder
     allies.forEach((a, idx) => {
       const desiredX = player.x - (idx + 1) * 26 * player.facing;
       const dx = desiredX - a.x;
       if (Math.abs(dx) > 6) {
-        a.x += Math.sign(dx) * Math.min(2.6, Math.abs(dx));
+        a.x += Math.sign(dx) * Math.min(2.7, Math.abs(dx));
         a.facing = Math.sign(dx);
       }
       if (a.cooldown > 0) a.cooldown--;
-      const target = enemies[0];
-      if (target && Math.abs(target.x - a.x) < 280 && a.cooldown <= 0) {
+      const target = enemies.find(e => Math.abs((e.x + e.w / 2) - (a.x + a.w / 2)) < 420);
+      if (target && a.cooldown <= 0) {
         const dir = target.x >= a.x ? 1 : -1;
         a.facing = dir;
         bullets.push({
           x: a.x + (dir === 1 ? a.w : -5),
           y: a.y + 15,
           w: 6, h: 3,
-          vx: dir * 6.5,
+          vx: dir * 7.0,
           from: "ally",
-          dmg: 15
+          dmg: 18
         });
-        a.cooldown = 36;
+        a.cooldown = 24;
       }
     });
 
-    drones.forEach((d, idx) => {
-      d.bobPhase += 0.08;
-      const targetX = player.x + (idx - (drones.length - 1) / 2) * 38;
-      d.x += (targetX - d.x) * 0.08;
-      d.y = 155 + (idx % 2) * 24 + Math.sin(d.bobPhase) * 5;
-      if (d.cooldown > 0) d.cooldown--;
-      const target = enemies.find(e => Math.abs(e.x - d.x) < 320);
-      if (target && d.cooldown <= 0) {
-        const dir = target.x >= d.x ? 1 : -1;
-        bullets.push({
-          x: d.x + d.w / 2,
-          y: d.y + d.h,
-          w: 5, h: 5,
-          vx: dir * 3.5,
-          vy: 3.2,
-          from: "drone",
-          dmg: 22
-        });
-        d.cooldown = 42;
-      }
-    });
-
+    // Düşmanlar hareket eder ve ateş eder
     for (let i = enemies.length - 1; i >= 0; i--) {
       const e = enemies[i];
       const distToPlayer = player.x - e.x;
-      if (Math.abs(distToPlayer) < 340 && state.hp > 0) {
+      if (Math.abs(distToPlayer) < 380 && state.hp > 0) {
         e.dir = distToPlayer >= 0 ? 1 : -1;
-        if (Math.abs(distToPlayer) > 85) e.x += e.dir * 1.1;
+        if (Math.abs(distToPlayer) > 95) e.x += e.dir * 1.15;
         if (--e.cooldown <= 0) {
           enemyBullets.push({
             x: e.x + (e.dir === 1 ? e.w : -5),
             y: e.y + 15,
             w: 6, h: 3,
-            vx: e.dir * 4.2,
+            vx: e.dir * 4.3,
             dmg: 10
           });
-          e.cooldown = 75;
+          e.cooldown = 72;
         }
       } else {
         e.x += e.dir * 0.6;
@@ -370,32 +490,22 @@
       }
     }
 
+    // Dost mermiler
     for (let i = bullets.length - 1; i >= 0; i--) {
       const b = bullets[i];
       b.x += b.vx;
-      b.y += (b.vy || 0);
       let hit = false;
       for (let j = enemies.length - 1; j >= 0; j--) {
-        const e = enemies[j];
-        if (rectHit(b, e)) {
-          e.hp -= b.dmg;
+        if (rectHit(b, enemies[j])) {
+          damageEnemy(j, b.dmg);
           hit = true;
-          spawnBurst(b.x, b.y, "#ff7666", 5);
-          if (e.hp <= 0) {
-            spawnBurst(e.x + e.w / 2, e.y + e.h / 2, "#ffd166", 12);
-            state.money += 25;
-            state.score += 25;
-            enemies.splice(j, 1);
-            if (enemies.length === 0 && mission) {
-              notify(`Bölge temizlendi! Ödülü almak için yeşil alanda [E] bas (+${mission.reward}$).`);
-            }
-          }
           break;
         }
       }
-      if (hit || b.x < 0 || b.x > WORLD_W || b.y > GROUND) bullets.splice(i, 1);
+      if (hit || b.x < 0 || b.x > WORLD_W) bullets.splice(i, 1);
     }
 
+    // Düşman mermileri
     for (let i = enemyBullets.length - 1; i >= 0; i--) {
       const eb = enemyBullets[i];
       eb.x += eb.vx;
@@ -409,6 +519,7 @@
       if (eb.x < 0 || eb.x > WORLD_W) enemyBullets.splice(i, 1);
     }
 
+    // Parçacıklar
     for (let i = particles.length - 1; i >= 0; i--) {
       const p = particles[i];
       p.x += p.vx;
@@ -434,6 +545,73 @@
     ctx.fillRect(gx, y + 15, 8, 3);
   }
 
+  function drawStorageBar() {
+    const slots = [
+      { key: "1", label: "SILAH", sub: "∞" },
+      { key: "2", label: "BICAK", sub: state.hasKnife ? "VAR" : "YOK" },
+      { key: "3", label: "MEDKIT", sub: `${state.medkits}x` },
+      { key: "4", label: "K-DRONE", sub: `${state.dronesStock}x` }
+    ];
+    const barW = 368, barH = 44;
+    const bx = Math.floor((W - barW) / 2);
+    const by = H - barH - 8;
+
+    ctx.fillStyle = "rgba(11, 16, 22, 0.9)";
+    ctx.fillRect(bx, by, barW, barH);
+    ctx.strokeStyle = "#486078";
+    ctx.strokeRect(bx + 0.5, by + 0.5, barW - 1, barH - 1);
+
+    slots.forEach((s, idx) => {
+      const slotNum = idx + 1;
+      const sx = bx + 8 + idx * 89;
+      const sy = by + 5;
+      const sw = 84, sh = 34;
+      const active = state.selectedSlot === slotNum;
+
+      ctx.fillStyle = active ? "#243b4f" : "#18222c";
+      ctx.fillRect(sx, sy, sw, sh);
+      ctx.strokeStyle = active ? "#ffd166" : "#324454";
+      ctx.strokeRect(sx + 0.5, sy + 0.5, sw - 1, sh - 1);
+
+      ctx.font = "10px Consolas, monospace";
+      ctx.fillStyle = active ? "#ffd166" : "#8fa6bc";
+      ctx.fillText(`[${s.key}]`, sx + 5, sy + 4);
+      ctx.fillStyle = "#eef3f0";
+      ctx.fillText(s.label, sx + 28, sy + 4);
+      ctx.fillStyle = s.sub === "YOK" ? "#ff7676" : "#66e094";
+      ctx.fillText(s.sub, sx + 6, sy + 19);
+    });
+  }
+
+  function drawMarketOverlay() {
+    if (!state.shopOpen) return;
+    const mw = 290, mh = 122;
+    const mx = Math.floor((W - mw) / 2);
+    const my = 115;
+
+    ctx.fillStyle = "rgba(12, 18, 26, 0.94)";
+    ctx.fillRect(mx, my, mw, mh);
+    ctx.strokeStyle = "#66e0ff";
+    ctx.strokeRect(mx + 0.5, my + 0.5, mw - 1, mh - 1);
+
+    ctx.font = "12px Consolas, monospace";
+    ctx.fillStyle = "#66e0ff";
+    ctx.fillText("SAHA MARKETİ [E: KAPAT]", mx + 14, my + 12);
+
+    ctx.font = "11px Consolas, monospace";
+    ctx.fillStyle = "#eef3f0";
+    ctx.fillText(
+      `[B] Bıçak Al — 75$  (${state.hasKnife ? "Alındı" : "Alınmadı"})`,
+      mx + 14, my + 40
+    );
+    ctx.fillText(
+      `[M] Medkit Al — 50$ (${state.medkits} adet var)`,
+      mx + 14, my + 66
+    );
+    ctx.fillStyle = "#ffd166";
+    ctx.fillText("Satın almak için B veya M tuşuna bas.", mx + 14, my + 96);
+  }
+
   function draw() {
     const sky = ctx.createLinearGradient(0, 0, 0, GROUND);
     sky.addColorStop(0, "#152232");
@@ -454,6 +632,7 @@
     ctx.fillStyle = "#3c6949";
     ctx.fillRect(0, GROUND, W, 6);
 
+    // Üs bölgesi
     const baseX = 70 - state.camera;
     if (baseX > -140 && baseX < W + 140) {
       ctx.fillStyle = "#394854";
@@ -465,6 +644,21 @@
       ctx.fillText("ÜS BÖLGESİ", baseX + 12, GROUND - 32);
     }
 
+    // Market binası
+    const mkX = MARKET.x - state.camera;
+    if (mkX > -160 && mkX < W + 160) {
+      ctx.fillStyle = "#4b3d2b";
+      ctx.fillRect(mkX, MARKET.y, MARKET.w, MARKET.h);
+      ctx.fillStyle = "#2d82b9";
+      ctx.fillRect(mkX - 4, MARKET.y - 8, MARKET.w + 8, 10);
+      ctx.fillStyle = "#d9f2ff";
+      ctx.fillRect(mkX + 14, MARKET.y + 18, 28, 20);
+      ctx.fillStyle = "#ffd166";
+      ctx.font = "10px Consolas, monospace";
+      ctx.fillText("MARKET [E]", mkX + 18, MARKET.y - 16);
+    }
+
+    // Görev bölgesi
     if (mission) {
       const zx = mission.zoneX - state.camera;
       ctx.fillStyle = enemies.length === 0 ? "rgba(67, 214, 122, 0.22)" : "rgba(235, 175, 52, 0.14)";
@@ -479,17 +673,8 @@
       );
     }
 
+    // Müttefik askerler ve düşmanlar
     allies.forEach(a => drawSoldier(a.x, a.y, a.w, a.h, "#3d7a55", "#29543a", a.facing));
-    drones.forEach(d => {
-      const dx = d.x - state.camera;
-      ctx.fillStyle = "#dce7f0";
-      ctx.fillRect(dx, d.y, d.w, d.h);
-      ctx.fillStyle = "#37d255";
-      ctx.fillRect(dx + 8, d.y + 3, 6, 4);
-      ctx.fillStyle = "#8aa2b8";
-      ctx.fillRect(dx - 4, d.y - 2, d.w + 8, 2);
-    });
-
     enemies.forEach(e => {
       drawSoldier(e.x, e.y, e.w, e.h, "#9c3d38", "#6b2420", e.dir);
       const ex = e.x - state.camera;
@@ -499,12 +684,43 @@
       ctx.fillRect(ex - 1, e.y - 7, Math.max(0, Math.floor(20 * e.hp / e.maxHp)), 2);
     });
 
+    // Oyuncu + karakter üstünde sağlık barı
     if (state.hp > 0) {
       drawSoldier(player.x, player.y, player.w, player.h, "#3c8c64", "#275e42", player.facing);
+
+      // Karakter üstünde sağlık barı
+      const px = player.x - state.camera;
+      const barW = 28, barH = 5;
+      const barX = px + player.w / 2 - barW / 2;
+      const barY = player.y - 12;
+      ctx.fillStyle = "#14181c";
+      ctx.fillRect(barX - 1, barY - 1, barW + 2, barH + 2);
+      ctx.fillStyle = state.hp > 50 ? "#43d67a" : (state.hp > 25 ? "#ffd166" : "#ff4d4d");
+      ctx.fillRect(barX, barY, Math.max(0, Math.floor(barW * (state.hp / state.maxHp))), barH);
+
+      // Bıçak savurma efekti
+      if (player.slashTimer > 0) {
+        const sx = player.facing === 1 ? px + player.w : px - 26;
+        ctx.fillStyle = "#e6f2ff";
+        ctx.fillRect(sx, player.y + 12, 26, 4);
+      }
     }
 
+    // Aktif Kamikaze Drone
+    if (state.activeDrone) {
+      const d = state.activeDrone;
+      const dx = d.x - state.camera;
+      ctx.fillStyle = "#273440";
+      ctx.fillRect(dx, d.y, d.w, d.h);
+      ctx.fillStyle = "#ff5e3a"; // kamikaze savaş başlığı
+      ctx.fillRect(dx + (d.vx < 0 ? 0 : d.w - 6), d.y + 2, 6, 7);
+      ctx.fillStyle = "#ffd166";
+      ctx.fillRect(dx - 4, d.y - 3, d.w + 8, 2);
+    }
+
+    // Mermiler ve parçacıklar
     bullets.forEach(b => {
-      ctx.fillStyle = b.from === "drone" ? "#66e0ff" : "#ffd166";
+      ctx.fillStyle = b.from === "ally" ? "#78c8ff" : "#ffd166";
       ctx.fillRect(b.x - state.camera, b.y, b.w, b.h);
     });
     enemyBullets.forEach(eb => {
@@ -516,6 +732,7 @@
       ctx.fillRect(p.x - state.camera, p.y, 3, 3);
     });
 
+    // Üst HUD
     ctx.fillStyle = "rgba(10, 15, 22, 0.82)";
     ctx.fillRect(8, 8, W - 16, 44);
     ctx.strokeStyle = "#314354";
@@ -524,29 +741,31 @@
     ctx.font = "12px Consolas, monospace";
     ctx.fillStyle = "#52e088";
     ctx.fillText(`PARA: ${state.money}$`, 18, 16);
-    ctx.fillStyle = state.hp > 35 ? "#eef3f0" : "#ff6666";
-    ctx.fillText(`CAN: ${state.hp}%`, 145, 16);
     ctx.fillStyle = "#9ad0ff";
-    ctx.fillText(`ASKER: ${allies.length}  DRONE: ${drones.length}`, 250, 16);
+    ctx.fillText(`ASKER: ${allies.length}  K-DRONE STOK: ${state.dronesStock}`, 155, 16);
     ctx.fillStyle = "#ffd166";
-    ctx.fillText(`BİTEN GÖREV: ${state.completedMissions}`, 520, 16);
+    ctx.fillText(`BİTEN GÖREV: ${state.completedMissions}`, 435, 16);
 
     if (mission) {
       ctx.fillStyle = "#cfe2f3";
       ctx.fillText(`AKTİF: ${mission.title} (Ödül: ${mission.reward}$)`, 18, 34);
     }
 
+    // Bildirim
     if (state.msgTimer > 0 && state.message) {
       ctx.font = "12px Consolas, monospace";
       const tw = ctx.measureText(state.message).width;
       const bx = (W - tw) / 2 - 12;
-      ctx.fillStyle = "rgba(12, 18, 25, 0.88)";
-      ctx.fillRect(bx, 74, tw + 24, 24);
+      ctx.fillStyle = "rgba(12, 18, 25, 0.9)";
+      ctx.fillRect(bx, 64, tw + 24, 24);
       ctx.strokeStyle = "#ffd166";
-      ctx.strokeRect(bx + 0.5, 74.5, tw + 23, 23);
+      ctx.strokeRect(bx + 0.5, 64.5, tw + 23, 23);
       ctx.fillStyle = "#eef3f0";
-      ctx.fillText(state.message, bx + 12, 80);
+      ctx.fillText(state.message, bx + 12, 70);
     }
+
+    drawStorageBar();
+    drawMarketOverlay();
   }
 
   window.addEventListener("keydown", e => {
@@ -554,18 +773,25 @@
     if (["arrowup", "arrowdown", "arrowleft", "arrowright", " "].includes(k)) e.preventDefault();
     keys[k] = true;
     if (k === "f11") { e.preventDefault(); toggleFullscreen(); }
-    if (k === "f") shootPlayer();
-    if (k === "e") interactMission();
+    else if (["1", "2", "3", "4"].includes(k)) {
+      state.selectedSlot = Number(k);
+      const names = { 1: "SILAH", 2: "BICAK", 3: "MEDKIT", 4: "KAMIKAZE DRONE" };
+      notify(`Seçili: [${k}] ${names[state.selectedSlot]}`);
+    }
+    else if (k === "f") useSlotAction();
+    else if (k === "e") interactE();
+    else if (state.shopOpen && k === "b") buyKnife();
+    else if (state.shopOpen && k === "m") buyMedkit();
   });
   window.addEventListener("keyup", e => { keys[e.key.toLowerCase()] = false; });
 
   canvas.addEventListener("mousedown", e => {
-    if (e.button === 0) shootPlayer();
+    if (e.button === 0) useSlotAction();
   });
 
   document.getElementById("btnMission").addEventListener("click", spawnMission);
   document.getElementById("btnHireSoldier").addEventListener("click", hireSoldier);
-  document.getElementById("btnHireDrone").addEventListener("click", hireDrone);
+  document.getElementById("btnHireDrone").addEventListener("click", buyDrone);
   document.getElementById("btnFullscreen").addEventListener("click", toggleFullscreen);
   document.getElementById("btnReset").addEventListener("click", resetAll);
 
