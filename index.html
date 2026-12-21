@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>PALMA2SAKLAMBAC — Şehir & Saha Operasyonu</title>
+  <title>PALMA2SAKLAMBAC — Şehir & Saha Operasyonu v6</title>
   <style>
     * { box-sizing: border-box; }
     html, body {
@@ -63,9 +63,37 @@
     button.accent { background: #1e5638; border-color: #368b5d; }
     button.accent:hover { background: #266b46; }
     .hint { color: #9db0c2; font-size: 11px; }
+    .left-controls {
+      position: fixed;
+      left: 12px;
+      top: 66px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      z-index: 10;
+    }
+    .left-controls button {
+      width: 78px;
+      font-weight: bold;
+      letter-spacing: 0.5px;
+      text-align: center;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.45);
+    }
+    #btnWar { background: #9b2226; border-color: #e63946; }
+    #btnWar:hover { background: #b52b30; }
+    #btnPeace { background: #1b4332; border-color: #40916c; }
+    #btnPeace:hover { background: #245c44; }
+    #btnNuke { background: #bb3e03; border-color: #ffd166; color: #fff8e7; }
+    #btnNuke:hover { background: #ca6702; }
   </style>
 </head>
 <body>
+  <div class="left-controls">
+    <button id="btnWar">WAR</button>
+    <button id="btnPeace">PEACE</button>
+    <button id="btnNuke">NUKE</button>
+  </div>
+
   <div class="wrap">
     <canvas id="game" width="960" height="540"></canvas>
     <div class="panel">
@@ -75,7 +103,7 @@
         <button id="btnReset">Sıfırla</button>
       </div>
       <div class="hint">
-        <b>A/D/W/S</b> veya <b>Oklar</b>: Hareket/Drone · <b>1-4</b>: Envanter · <b>F/Tık</b>: Saldır/Kullan · <b>E</b>: Market · <b>Q</b>: Askerleri En Sağdaki Bayrağa Diz
+        <b>A/D/W/S</b>: Hareket/Drone · <b>1-0</b>: Envanter (aynı tuşa tekrar bas: Boş el) · <b>F/Tık</b>: Saldır/Bayrak Al · <b>E</b>: Market / Bayrağa Saldır · <b>Q</b>: Savunma Dizilimi
       </div>
     </div>
   </div>
@@ -99,7 +127,7 @@
     population: 10,
     incomeTimer: 0,
     camera: 0,
-    selectedSlot: 1, // 1: SILAH, 2: BICAK, 3: MEDKIT, 4: K-DRONE
+    selectedSlot: 1, // 0 = el boş, 1..10 = slotlar
     hasKnife: false,
     medkits: 1,
     dronesStock: 0,
@@ -107,8 +135,12 @@
     shopOpen: false,
     buildOpen: false,
     lineFormation: false,
-    message: "Görev kaldırıldı! İnşa menüsüyle ev/ofis/gökdelen yap, nüfus arttır, marketten [E] alım yap.",
-    msgTimer: 280
+    warMode: false,
+    flashAlpha: 0,
+    nukeTimer: 0,
+    autoAttackActive: false,
+    message: "Barış modundasın. Savaşmak için soldan WAR, barış için PEACE, sıfırlayıcı etki için NUKE bas!",
+    msgTimer: 320
   };
 
   const player = {
@@ -124,10 +156,10 @@
     slashTimer: 0
   };
 
-  const buildings = []; // { type, x, y, w, h, popGain, incomeGain }
-  const flags = [];     // { x }
-  const allies = [];    // { x, y, w, h, hp, facing, cooldown, guardTargetX }
-  const enemies = [];   // devriye/saha düşmanları
+  const buildings = [];
+  const flags = [];   // { nation: "tr" | "gr", x }
+  const allies = [];
+  const enemies = []; // karşı askerler
   const bullets = [];
   const enemyBullets = [];
   const particles = [];
@@ -142,17 +174,14 @@
     const sx = x - state.camera;
     if (sx < -60 || sx > W + 60) return;
 
-    // Direk
     ctx.fillStyle = "#cfd8e3";
     ctx.fillRect(sx, topY, 3, poleH);
 
-    // Kırmızı bayrak
     const fw = 26, fh = 17;
     const fy = topY + 2;
     ctx.fillStyle = "#e30a17";
     ctx.fillRect(sx + 3, fy, fw, fh);
 
-    // Beyaz hilal
     ctx.fillStyle = "#ffffff";
     ctx.beginPath();
     ctx.arc(sx + 12, fy + fh / 2, 4.4, 0, Math.PI * 2);
@@ -163,7 +192,6 @@
     ctx.arc(sx + 13.6, fy + fh / 2, 3.4, 0, Math.PI * 2);
     ctx.fill();
 
-    // Beyaz 5 köşeli yıldız
     const cx = sx + 18.2, cy = fy + fh / 2, rOut = 2.4, rIn = 1.0;
     ctx.fillStyle = "#ffffff";
     ctx.beginPath();
@@ -179,34 +207,87 @@
     ctx.fill();
   }
 
+  function drawGreekFlag(x, topY, poleH = 44) {
+    const sx = x - state.camera;
+    if (sx < -60 || sx > W + 60) return;
+
+    ctx.fillStyle = "#cfd8e3";
+    ctx.fillRect(sx, topY, 3, poleH);
+
+    const fw = 27, fh = 18;
+    const fy = topY + 2;
+    const stripeH = fh / 9;
+
+    for (let i = 0; i < 9; i++) {
+      ctx.fillStyle = i % 2 === 0 ? "#0d5eaf" : "#ffffff";
+      ctx.fillRect(sx + 3, fy + i * stripeH, fw, Math.ceil(stripeH));
+    }
+
+    const cantW = 12, cantH = stripeH * 5;
+    ctx.fillStyle = "#0d5eaf";
+    ctx.fillRect(sx + 3, fy, cantW, cantH);
+
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(sx + 3 + 4.5, fy, 3, cantH);
+    ctx.fillRect(sx + 3, fy + cantH / 2 - 1.5, cantW, 3);
+  }
+
+  function getLeftmostGreekFlag() {
+    const grFlags = flags.filter(f => f.nation === "gr").sort((a, b) => a.x - b.x);
+    return grFlags.length ? grFlags[0] : null;
+  }
+
   function spawnInitialFlagsAndEnemies() {
     flags.length = 0;
     enemies.length = 0;
 
-    // Haritanın rastgele yerlerine Türk bayrakları
-    const candidates = [520, 860, 1240, 1620, 1980, 2240];
-    for (let i = candidates.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [candidates[i], candidates[j]] = [candidates[j], candidates[i]];
-    }
-    const chosen = candidates.slice(0, 3).sort((a, b) => a - b);
-    chosen.forEach(fx => flags.push({ x: fx }));
+    // Tüm haritada eşit aralıklarla 8 bayrak: ilk 4 Türk, diğer 4 Yunan
+    const startX = 430;
+    const endX = WORLD_W - 140;
+    const step = (endX - startX) / 7;
 
-    // Haritada gezinen düşmanlar
-    const spots = [740, 1120, 1520, 1880];
-    spots.forEach((sx, idx) => {
+    for (let i = 0; i < 8; i++) {
+      const fx = Math.round(startX + i * step);
+      const nation = i < 4 ? "tr" : "gr";
+      flags.push({ nation, x: fx });
+    }
+
+    const leftGr = getLeftmostGreekFlag();
+    const baseX = leftGr ? leftGr.x : 1500;
+    for (let i = 0; i < 4; i++) {
       enemies.push({
-        x: sx,
+        x: Math.max(40, baseX - 24 - i * 26),
         y: GROUND - 32,
         w: 18,
         h: 32,
         hp: 50,
         maxHp: 50,
-        dir: idx % 2 === 0 ? -1 : 1,
-        cooldown: 45 + idx * 15,
-        anchorX: sx
+        dir: -1,
+        cooldown: 55 + i * 12,
+        anchorX: baseX
       });
-    });
+    }
+  }
+
+  function checkVictory() {
+    const remainingGr = flags.filter(f => f.nation === "gr").length;
+    if (remainingGr === 0 && state.warMode) {
+      state.warMode = false;
+      state.autoAttackActive = false;
+      notify("TEBRİKLER! Tüm bayrakları ele geçirdin ve savaşı kazandın!", 6);
+    }
+  }
+
+  function captureFlag(flagObj) {
+    if (!flagObj || flagObj.nation === "tr") return false;
+    flagObj.nation = "tr";
+    spawnBurst(flagObj.x + 12, GROUND - 34, "#e30a17", 14);
+    spawnBurst(flagObj.x + 12, GROUND - 34, "#ffffff", 8);
+    state.money += 40;
+    const left = flags.filter(f => f.nation === "gr").length;
+    notify(`Bayrak bizim oldu! (+40$) Kalan düşman bayrağı: ${left}`);
+    checkVictory();
+    return true;
   }
 
   function findFreeBuildX(bw) {
@@ -245,7 +326,6 @@
     notify(`${spec.label} inşa edildi! (-${spec.cost}$) Nüfus +${spec.pop}, Gelir +${spec.income}$/5sn`);
   }
 
-  // Market işlemleri
   function buySoldierInShop() {
     const cost = 120;
     if (state.money < cost) return notify(`Yetersiz para! Asker ${cost}$.`);
@@ -255,10 +335,9 @@
       y: GROUND - 32,
       w: 16,
       h: 32,
-      hp: 80,
+      hp: 55,
       facing: player.facing,
-      cooldown: 18,
-      guardTargetX: null
+      cooldown: 55
     });
     notify(`Marketten asker alındı (-${cost}$). Toplam asker: ${allies.length}`);
   }
@@ -296,30 +375,44 @@
     if (state.money < cost) return notify(`Yetersiz para! Türk bayrağı ${cost}$.`);
     const fx = findFreeBuildX(28);
     state.money -= cost;
-    flags.push({ x: fx });
-    flags.sort((a, b) => a.x - b.x);
+    flags.push({ nation: "tr", x: fx });
     spawnBurst(fx, GROUND - 30, "#ff4d4d", 12);
     notify(`Marketten Türk bayrağı alındı (-${cost}$) ve haritaya dikildi!`);
   }
 
-  // Q tuşu: askerleri sıra sıra diz ve hepsi en sağdaki bayrağı korusun
   function formLineAtRightmostFlag() {
-    if (allies.length === 0) {
-      return notify("Dizilecek askerin yok! Marketten [E] asker al.");
-    }
-    if (flags.length === 0) {
-      return notify("Haritada bayrak yok! Marketten [E] Türk bayrağı al.");
-    }
-    const sortedFlags = [...flags].sort((a, b) => a.x - b.x);
-    const rightmostFlag = sortedFlags[sortedFlags.length - 1];
+    if (allies.length === 0) return notify("Dizilecek askerin yok! Marketten [E] asker al.");
+    const trFlags = flags.filter(f => f.nation === "tr").sort((a, b) => a.x - b.x);
+    if (trFlags.length === 0) return notify("Haritada Türk bayrağı yok!");
+    const rightmostFlag = trFlags[trFlags.length - 1];
     state.lineFormation = true;
+    notify(`Askerler sıra dizildi! En sağdaki bayrağı (${Math.round(rightmostFlag.x)}m) koruyor.`);
+  }
 
-    allies.forEach((a, idx) => {
-      // En sağdaki bayrağın hemen solunda sıra sıra dizilim
-      const slotX = Math.max(40, Math.min(WORLD_W - 40, rightmostFlag.x - 24 - idx * 24));
-      a.guardTargetX = slotX;
+  function triggerWar() {
+    state.warMode = true;
+    state.autoAttackActive = false;
+    notify("SAVAŞ BAŞLADI! Bayraklara tıklayarak hepsini ele geçir!");
+  }
+
+  function triggerPeace() {
+    state.warMode = false;
+    state.autoAttackActive = false;
+    enemyBullets.length = 0;
+    notify("BARIŞ ilan edildi. Karşı askerler en soldaki Yunan bayrağında mevzilendi.");
+  }
+
+  function triggerNuke() {
+    state.flashAlpha = 1.0;
+    state.nukeTimer = 90;
+    // Tüm haritaya flashbang ve parlama + karşı birlikleri geri püskürt
+    spawnBurst(state.camera + W * 0.5, GROUND - 120, "#fff8d6", 35);
+    spawnBurst(state.camera + W * 0.5, GROUND - 80, "#ff9f1c", 28);
+    enemies.forEach(e => { e.hp = Math.max(10, e.hp - 40); });
+    flags.forEach(f => {
+      if (f.nation === "gr") spawnBurst(f.x, GROUND - 30, "#ffbe0b", 8);
     });
-    notify(`Askerler sıra dizildi! Hepsi en sağdaki bayrağı (${Math.round(rightmostFlag.x)}m) koruyor.`);
+    notify("NUKE FIRLATILDI! Tüm dünya bembeyaz oldu!", 4.5);
   }
 
   function launchKamikazeDrone() {
@@ -339,7 +432,7 @@
       vx: player.facing * 3.8,
       vy: 0
     };
-    notify("Kamikaze drone havada! WASD/Oklar ile uçur, [F/Tık] ile patlat veya hedefe çarp!");
+    notify("Kamikaze drone havada! WASD/Oklar ile uçur, [F/Tık] ile patlat!");
   }
 
   function detonateDrone(d) {
@@ -366,24 +459,30 @@
     if (e.hp <= 0) {
       spawnBurst(e.x + e.w / 2, e.y + e.h / 2, "#ffd166", 12);
       enemies.splice(idx, 1);
-      // Düşman yenilince yeni devriye düşmanı doğsun ki saha canlı kalsın
-      const respawnX = Math.floor(650 + Math.random() * (WORLD_W - 800));
-      enemies.push({
-        x: respawnX,
-        y: GROUND - 32,
-        w: 18,
-        h: 32,
-        hp: 50,
-        maxHp: 50,
-        dir: -1,
-        cooldown: 60,
-        anchorX: respawnX
-      });
+      const leftGr = getLeftmostGreekFlag();
+      if (leftGr) {
+        enemies.push({
+          x: Math.max(40, leftGr.x - 24 - Math.random() * 60),
+          y: GROUND - 32,
+          w: 18,
+          h: 32,
+          hp: 50,
+          maxHp: 50,
+          dir: -1,
+          cooldown: 60,
+          anchorX: leftGr.x
+        });
+      }
     }
   }
 
   function useSlotAction() {
     if (state.hp <= 0) return;
+
+    // El boşsa saldırı yapma
+    if (state.selectedSlot === 0) {
+      return notify("Elin boş! Silah/eşya için 1-4 tuşlarına bas.");
+    }
 
     if (state.selectedSlot === 4) {
       launchKamikazeDrone();
@@ -417,17 +516,22 @@
       return;
     }
 
-    if (player.cooldown > 0) return;
-    bullets.push({
-      x: player.x + (player.facing === 1 ? player.w : -7),
-      y: player.y + 15,
-      w: 8,
-      h: 3,
-      vx: player.facing * 8.2,
-      from: "player",
-      dmg: 25
-    });
-    player.cooldown = 13;
+    if (state.selectedSlot === 1) {
+      if (player.cooldown > 0) return;
+      bullets.push({
+        x: player.x + (player.facing === 1 ? player.w : -7),
+        y: player.y + 15,
+        w: 8,
+        h: 3,
+        vx: player.facing * 8.2,
+        from: "player",
+        dmg: 25
+      });
+      player.cooldown = 13;
+      return;
+    }
+
+    notify(`Slot [${state.selectedSlot}] şu an boş.`);
   }
 
   function toggleFullscreen() {
@@ -452,6 +556,10 @@
     state.shopOpen = false;
     state.buildOpen = false;
     state.lineFormation = false;
+    state.warMode = false;
+    state.flashAlpha = 0;
+    state.nukeTimer = 0;
+    state.autoAttackActive = false;
     player.x = 120;
     player.y = GROUND - player.h;
     player.vx = 0;
@@ -495,8 +603,18 @@
       notify(state.shopOpen ? "Market açıldı! Asker, Drone, Bıçak, Medkit veya Türk Bayrağı al." : "Market kapatıldı.");
       return;
     }
-    state.shopOpen = false;
-    notify("Markete [E] yaklaşarak alışveriş yapabilirsin.");
+    // Marketten uzakta E tuşu: saldırıya geçip en soldaki Yunan bayrağını ele geçir
+    const leftGr = getLeftmostGreekFlag();
+    if (!state.warMode) {
+      state.warMode = true;
+    }
+    if (leftGr) {
+      state.autoAttackActive = true;
+      captureFlag(leftGr);
+      notify("Saldırıya geçildi! [E] ile bayrağa tıklandı ve ele geçirildi!");
+    } else {
+      notify("Ele geçirilecek düşman bayrağı kalmadı!");
+    }
   }
 
   function getPassiveIncome() {
@@ -510,12 +628,15 @@
     if (player.slashTimer > 0) player.slashTimer--;
     if (!nearMarket()) state.shopOpen = false;
 
-    // Nüfus ve binalara bağlı düzenli gelir (her 5 saniyede bir)
+    if (state.flashAlpha > 0) {
+      state.flashAlpha = Math.max(0, state.flashAlpha - 0.012);
+    }
+    if (state.nukeTimer > 0) state.nukeTimer--;
+
     state.incomeTimer++;
     if (state.incomeTimer >= 300) {
       state.incomeTimer = 0;
-      const gain = getPassiveIncome();
-      state.money += gain;
+      state.money += getPassiveIncome();
     }
 
     if (state.activeDrone) {
@@ -531,9 +652,7 @@
       d.y = Math.max(30, Math.min(GROUND - d.h, d.y + d.vy));
 
       const hitEnemy = enemies.some(e => rectHit(d, e));
-      if (hitEnemy || d.y + d.h >= GROUND) {
-        detonateDrone(d);
-      }
+      if (hitEnemy || d.y + d.h >= GROUND) detonateDrone(d);
     } else if (state.hp > 0) {
       player.vx = 0;
       if (keys["a"] || keys["arrowleft"]) { player.vx = -3.3; player.facing = -1; }
@@ -559,68 +678,97 @@
     const focusX = state.activeDrone ? state.activeDrone.x + state.activeDrone.w / 2 : player.x;
     state.camera = Math.max(0, Math.min(WORLD_W - W, focusX - W * 0.35));
 
-    // Askerler: Q basıldıysa sıra sıra en sağdaki bayrağı korur, değilse oyuncuyu takip eder
-    const sortedFlags = [...flags].sort((a, b) => a.x - b.x);
-    const rightmostFlag = sortedFlags[sortedFlags.length - 1];
+    // Müttefik askerler
+    const trFlags = flags.filter(f => f.nation === "tr").sort((a, b) => a.x - b.x);
+    const rightmostTr = trFlags.length ? trFlags[trFlags.length - 1] : null;
+    const targetGr = getLeftmostGreekFlag();
 
     allies.forEach((a, idx) => {
-      if (state.lineFormation && rightmostFlag) {
-        const targetX = Math.max(40, Math.min(WORLD_W - 40, rightmostFlag.x - 24 - idx * 24));
+      if (state.autoAttackActive && targetGr) {
+        const tx = targetGr.x - 18 - idx * 20;
+        const dx = tx - a.x;
+        if (Math.abs(dx) > 4) {
+          a.x += Math.sign(dx) * Math.min(2.0, Math.abs(dx));
+          a.facing = Math.sign(dx);
+        }
+      } else if (state.lineFormation && rightmostTr) {
+        const targetX = Math.max(40, Math.min(WORLD_W - 40, rightmostTr.x - 24 - idx * 24));
         const dx = targetX - a.x;
         if (Math.abs(dx) > 3) {
-          a.x += Math.sign(dx) * Math.min(2.8, Math.abs(dx));
+          a.x += Math.sign(dx) * Math.min(1.65, Math.abs(dx));
           a.facing = Math.sign(dx);
         } else {
-          a.facing = 1; // bayrağa doğru bak
+          a.facing = 1;
         }
       } else {
         const desiredX = player.x - (idx + 1) * 26 * player.facing;
         const dx = desiredX - a.x;
         if (Math.abs(dx) > 6) {
-          a.x += Math.sign(dx) * Math.min(2.7, Math.abs(dx));
+          a.x += Math.sign(dx) * Math.min(1.65, Math.abs(dx));
           a.facing = Math.sign(dx);
         }
       }
 
       if (a.cooldown > 0) a.cooldown--;
-      const target = enemies.find(e => Math.abs((e.x + e.w / 2) - (a.x + a.w / 2)) < 430);
-      if (target && a.cooldown <= 0) {
-        const dir = target.x >= a.x ? 1 : -1;
-        a.facing = dir;
-        bullets.push({
-          x: a.x + (dir === 1 ? a.w : -5),
-          y: a.y + 15,
-          w: 6, h: 3,
-          vx: dir * 7.0,
-          from: "ally",
-          dmg: 18
-        });
-        a.cooldown = 24;
+      if (state.warMode) {
+        const target = enemies.find(e => Math.abs((e.x + e.w / 2) - (a.x + a.w / 2)) < 230);
+        if (target && a.cooldown <= 0) {
+          const dir = target.x >= a.x ? 1 : -1;
+          a.facing = dir;
+          bullets.push({
+            x: a.x + (dir === 1 ? a.w : -5),
+            y: a.y + 15,
+            w: 6, h: 3,
+            vx: dir * 5.6,
+            from: "ally",
+            dmg: 8
+          });
+          a.cooldown = 58;
+        }
       }
     });
 
-    // Düşmanlar
-    for (let i = enemies.length - 1; i >= 0; i--) {
-      const e = enemies[i];
-      const distToPlayer = player.x - e.x;
-      if (Math.abs(distToPlayer) < 340 && state.hp > 0) {
-        e.dir = distToPlayer >= 0 ? 1 : -1;
-        if (Math.abs(distToPlayer) > 95) e.x += e.dir * 1.1;
-        if (--e.cooldown <= 0) {
-          enemyBullets.push({
-            x: e.x + (e.dir === 1 ? e.w : -5),
-            y: e.y + 15,
-            w: 6, h: 3,
-            vx: e.dir * 4.2,
-            dmg: 10
-          });
-          e.cooldown = 75;
+    // Karşı askerler: en soldaki Yunan bayrağının solunda dizilirler, sadece WAR modunda saldırırlar
+    const leftGr = getLeftmostGreekFlag();
+    enemies.forEach((e, idx) => {
+      if (!state.warMode) {
+        // Barış: en soldaki Yunan bayrağının solunda düzenli dizi
+        if (leftGr) {
+          const slotX = Math.max(40, leftGr.x - 24 - idx * 26);
+          const dx = slotX - e.x;
+          if (Math.abs(dx) > 3) {
+            e.x += Math.sign(dx) * Math.min(1.8, Math.abs(dx));
+            e.dir = Math.sign(dx);
+          } else {
+            e.dir = -1;
+          }
         }
       } else {
-        e.x += e.dir * 0.65;
-        if (Math.abs(e.x - e.anchorX) > 90) e.dir *= -1;
+        // Savaş modu
+        const distToPlayer = player.x - e.x;
+        if (Math.abs(distToPlayer) < 380 && state.hp > 0) {
+          e.dir = distToPlayer >= 0 ? 1 : -1;
+          if (Math.abs(distToPlayer) > 95) e.x += e.dir * 1.1;
+          if (--e.cooldown <= 0) {
+            enemyBullets.push({
+              x: e.x + (e.dir === 1 ? e.w : -5),
+              y: e.y + 15,
+              w: 6, h: 3,
+              vx: e.dir * 4.2,
+              dmg: 10
+            });
+            e.cooldown = 75;
+          }
+        } else if (leftGr) {
+          const slotX = Math.max(40, leftGr.x - 24 - idx * 26);
+          const dx = slotX - e.x;
+          if (Math.abs(dx) > 3) {
+            e.x += Math.sign(dx) * Math.min(1.2, Math.abs(dx));
+            e.dir = Math.sign(dx);
+          }
+        }
       }
-    }
+    });
 
     for (let i = bullets.length - 1; i >= 0; i--) {
       const b = bullets[i];
@@ -685,7 +833,6 @@
         }
       }
     } else {
-      // Gökdelen
       ctx.fillStyle = "#2d4054";
       ctx.fillRect(bx, b.y, b.w, b.h);
       ctx.fillStyle = "#7cc7e8";
@@ -697,7 +844,7 @@
     }
   }
 
-  function drawSoldier(x, y, w, h, bodyColor, hatColor, facing) {
+  function drawSoldier(x, y, w, h, bodyColor, hatColor, facing, drawWeapon = true) {
     const sx = x - state.camera;
     ctx.fillStyle = "#1f2a33";
     ctx.fillRect(sx + 3, y + h - 10, 4, 10);
@@ -708,9 +855,11 @@
     ctx.fillRect(sx + 4, y + 3, w - 8, 8);
     ctx.fillStyle = hatColor;
     ctx.fillRect(sx + 2, y, w - 4, 4);
-    ctx.fillStyle = "#2b3036";
-    const gx = facing === 1 ? sx + w - 2 : sx - 6;
-    ctx.fillRect(gx, y + 15, 8, 3);
+    if (drawWeapon) {
+      ctx.fillStyle = "#2b3036";
+      const gx = facing === 1 ? sx + w - 2 : sx - 6;
+      ctx.fillRect(gx, y + 15, 8, 3);
+    }
   }
 
   function drawStorageBar() {
@@ -718,22 +867,29 @@
       { key: "1", label: "SILAH", sub: "∞" },
       { key: "2", label: "BICAK", sub: state.hasKnife ? "VAR" : "YOK" },
       { key: "3", label: "MEDKIT", sub: `${state.medkits}x` },
-      { key: "4", label: "K-DRONE", sub: `${state.dronesStock}x` }
+      { key: "4", label: "K-DRONE", sub: `${state.dronesStock}x` },
+      { key: "5", label: "BOŞ", sub: "-" },
+      { key: "6", label: "BOŞ", sub: "-" },
+      { key: "7", label: "BOŞ", sub: "-" },
+      { key: "8", label: "BOŞ", sub: "-" },
+      { key: "9", label: "BOŞ", sub: "-" },
+      { key: "0", label: "BOŞ", sub: "-" }
     ];
-    const barW = 368, barH = 44;
+    const sw = 78, sh = 38, gap = 5;
+    const barW = slots.length * sw + (slots.length - 1) * gap + 16;
+    const barH = 48;
     const bx = Math.floor((W - barW) / 2);
     const by = H - barH - 8;
 
-    ctx.fillStyle = "rgba(11, 16, 22, 0.9)";
+    ctx.fillStyle = "rgba(11, 16, 22, 0.92)";
     ctx.fillRect(bx, by, barW, barH);
     ctx.strokeStyle = "#486078";
     ctx.strokeRect(bx + 0.5, by + 0.5, barW - 1, barH - 1);
 
     slots.forEach((s, idx) => {
       const slotNum = idx + 1;
-      const sx = bx + 8 + idx * 89;
+      const sx = bx + 8 + idx * (sw + gap);
       const sy = by + 5;
-      const sw = 84, sh = 34;
       const active = state.selectedSlot === slotNum;
 
       ctx.fillStyle = active ? "#243b4f" : "#18222c";
@@ -741,13 +897,13 @@
       ctx.strokeStyle = active ? "#ffd166" : "#324454";
       ctx.strokeRect(sx + 0.5, sy + 0.5, sw - 1, sh - 1);
 
-      ctx.font = "10px Consolas, monospace";
+      ctx.font = "9px Consolas, monospace";
       ctx.fillStyle = active ? "#ffd166" : "#8fa6bc";
-      ctx.fillText(`[${s.key}]`, sx + 5, sy + 4);
-      ctx.fillStyle = "#eef3f0";
-      ctx.fillText(s.label, sx + 28, sy + 4);
-      ctx.fillStyle = s.sub === "YOK" ? "#ff7676" : "#66e094";
-      ctx.fillText(s.sub, sx + 6, sy + 19);
+      ctx.fillText(`[${s.key}]`, sx + 4, sy + 12);
+      ctx.fillStyle = s.label === "BOŞ" ? "#6d7d8d" : "#eef3f0";
+      ctx.fillText(s.label, sx + 24, sy + 12);
+      ctx.fillStyle = s.sub === "YOK" ? "#ff7676" : (s.sub === "-" ? "#5e6d7c" : "#66e094");
+      ctx.fillText(s.sub, sx + 6, sy + 28);
     });
   }
 
@@ -764,15 +920,15 @@
 
     ctx.font = "12px Consolas, monospace";
     ctx.fillStyle = "#52e088";
-    ctx.fillText("İNŞA MENÜSÜ (NÜFUS & GELİR ARTTIR)", bx + 14, by + 12);
+    ctx.fillText("İNŞA MENÜSÜ (NÜFUS & GELİR ARTTIR)", bx + 14, by + 22);
 
     ctx.font = "11px Consolas, monospace";
     ctx.fillStyle = "#eef3f0";
-    ctx.fillText("[1] Ev        — 80$  (+12 Nüfus, +12$/5sn)", bx + 14, by + 40);
-    ctx.fillText("[2] Ofis      — 160$ (+25 Nüfus, +28$/5sn)", bx + 14, by + 66);
-    ctx.fillText("[3] Gökdelen  — 320$ (+55 Nüfus, +60$/5sn)", bx + 14, by + 92);
+    ctx.fillText("[1] Ev        — 80$  (+12 Nüfus, +12$/5sn)", bx + 14, by + 50);
+    ctx.fillText("[2] Ofis      — 160$ (+25 Nüfus, +28$/5sn)", bx + 14, by + 76);
+    ctx.fillText("[3] Gökdelen  — 320$ (+55 Nüfus, +60$/5sn)", bx + 14, by + 102);
     ctx.fillStyle = "#ffd166";
-    ctx.fillText("İnşa için 1, 2 veya 3 tuşuna bas. Kapat: İnşa Butonu", bx + 14, by + 122);
+    ctx.fillText("İnşa için 1, 2 veya 3 tuşuna bas.", bx + 14, by + 130);
   }
 
   function drawMarketOverlay() {
@@ -788,18 +944,18 @@
 
     ctx.font = "12px Consolas, monospace";
     ctx.fillStyle = "#66e0ff";
-    ctx.fillText("MARKET [E: KAPAT]", mx + 14, my + 12);
+    ctx.fillText("MARKET [E: KAPAT]", mx + 14, my + 22);
 
     ctx.font = "11px Consolas, monospace";
     ctx.fillStyle = "#eef3f0";
-    ctx.fillText(`[1] Asker Al          — 120$  (${allies.length} asker)`, mx + 14, my + 38);
-    ctx.fillText(`[2] Kamikaze Drone Al — 200$  (${state.dronesStock} stok)`, mx + 14, my + 62);
-    ctx.fillText(`[3] Bıçak Al          — 75$   (${state.hasKnife ? "Var" : "Yok"})`, mx + 14, my + 86);
-    ctx.fillText(`[4] Medkit Al         — 50$   (${state.medkits} adet)`, mx + 14, my + 110);
-    ctx.fillText(`[5] Türk Bayrağı Al   — 60$   (${flags.length} bayrak)`, mx + 14, my + 134);
+    ctx.fillText(`[1] Asker Al          — 120$  (${allies.length} asker)`, mx + 14, my + 48);
+    ctx.fillText(`[2] Kamikaze Drone Al — 200$  (${state.dronesStock} stok)`, mx + 14, my + 72);
+    ctx.fillText(`[3] Bıçak Al          — 75$   (${state.hasKnife ? "Var" : "Yok"})`, mx + 14, my + 96);
+    ctx.fillText(`[4] Medkit Al         — 50$   (${state.medkits} adet)`, mx + 14, my + 120);
+    ctx.fillText(`[5] Türk Bayrağı Al   — 60$   (${flags.filter(f=>f.nation==="tr").length} bayrak)`, mx + 14, my + 144);
 
     ctx.fillStyle = "#ffd166";
-    ctx.fillText("Satın almak için market açıkken 1-5 tuşlarına bas.", mx + 14, my + 162);
+    ctx.fillText("Satın almak için market açıkken 1-5 tuşlarına bas.", mx + 14, my + 170);
   }
 
   function draw() {
@@ -822,23 +978,13 @@
     ctx.fillStyle = "#3c6949";
     ctx.fillRect(0, GROUND, W, 6);
 
-    // İnşa edilen binalar
     buildings.forEach(drawBuilding);
 
-    // Türk bayrakları (en sağdakini işaretle)
-    const sortedFlags = [...flags].sort((a, b) => a.x - b.x);
-    const rightmostX = sortedFlags.length ? sortedFlags[sortedFlags.length - 1].x : null;
     flags.forEach(f => {
-      drawTurkishFlag(f.x, GROUND - 46, 46);
-      const fx = f.x - state.camera;
-      if (fx > -50 && fx < W + 50) {
-        ctx.font = "9px Consolas, monospace";
-        ctx.fillStyle = f.x === rightmostX ? "#ffd166" : "#eef3f0";
-        ctx.fillText(f.x === rightmostX ? "EN SAĞ BAYRAK" : "BAYRAK", fx - 14, GROUND - 58);
-      }
+      if (f.nation === "tr") drawTurkishFlag(f.x, GROUND - 46, 46);
+      else drawGreekFlag(f.x, GROUND - 46, 46);
     });
 
-    // Üs bölgesi
     const baseX = 70 - state.camera;
     if (baseX > -140 && baseX < W + 140) {
       ctx.fillStyle = "#394854";
@@ -847,10 +993,9 @@
       ctx.fillRect(baseX - 4, GROUND - 54, 93, 7);
       ctx.fillStyle = "#9bd1ff";
       ctx.font = "10px Consolas, monospace";
-      ctx.fillText("ÜS BÖLGESİ", baseX + 12, GROUND - 32);
+      ctx.fillText("ÜS BÖLGESİ", baseX + 12, GROUND - 26);
     }
 
-    // Market
     const mkX = MARKET.x - state.camera;
     if (mkX > -160 && mkX < W + 160) {
       ctx.fillStyle = "#4b3d2b";
@@ -864,10 +1009,9 @@
       ctx.fillText("MARKET [E]", mkX + 18, MARKET.y - 16);
     }
 
-    // Müttefik askerler ve düşmanlar
-    allies.forEach(a => drawSoldier(a.x, a.y, a.w, a.h, "#3d7a55", "#29543a", a.facing));
+    allies.forEach(a => drawSoldier(a.x, a.y, a.w, a.h, "#3d7a55", "#29543a", a.facing, true));
     enemies.forEach(e => {
-      drawSoldier(e.x, e.y, e.w, e.h, "#9c3d38", "#6b2420", e.dir);
+      drawSoldier(e.x, e.y, e.w, e.h, "#9c3d38", "#6b2420", e.dir, true);
       const ex = e.x - state.camera;
       ctx.fillStyle = "#181818";
       ctx.fillRect(ex - 2, e.y - 8, 22, 4);
@@ -875,9 +1019,9 @@
       ctx.fillRect(ex - 1, e.y - 7, Math.max(0, Math.floor(20 * e.hp / e.maxHp)), 2);
     });
 
-    // Oyuncu + sağlık barı
     if (state.hp > 0) {
-      drawSoldier(player.x, player.y, player.w, player.h, "#3c8c64", "#275e42", player.facing);
+      const holdWeapon = state.selectedSlot === 1 || state.selectedSlot === 2;
+      drawSoldier(player.x, player.y, player.w, player.h, "#3c8c64", "#275e42", player.facing, holdWeapon);
       const px = player.x - state.camera;
       const barW = 28, barH = 5;
       const barX = px + player.w / 2 - barW / 2;
@@ -894,7 +1038,6 @@
       }
     }
 
-    // Aktif Kamikaze Drone
     if (state.activeDrone) {
       const d = state.activeDrone;
       const dx = d.x - state.camera;
@@ -920,6 +1063,8 @@
     });
 
     // Üst HUD
+    const trCount = flags.filter(f => f.nation === "tr").length;
+    const grCount = flags.filter(f => f.nation === "gr").length;
     ctx.fillStyle = "rgba(10, 15, 22, 0.84)";
     ctx.fillRect(8, 8, W - 16, 42);
     ctx.strokeStyle = "#314354";
@@ -927,13 +1072,15 @@
 
     ctx.font = "12px Consolas, monospace";
     ctx.fillStyle = "#52e088";
-    ctx.fillText(`PARA: ${state.money}$ (+${getPassiveIncome()}$/5sn)`, 18, 16);
+    ctx.fillText(`PARA: ${state.money}$ (+${getPassiveIncome()}$/5sn)`, 18, 22);
     ctx.fillStyle = "#ffd166";
-    ctx.fillText(`NÜFUS: ${state.population}`, 260, 16);
+    ctx.fillText(`NÜFUS: ${state.population}`, 250, 22);
     ctx.fillStyle = "#9ad0ff";
-    ctx.fillText(`ASKER: ${allies.length}  K-DRONE: ${state.dronesStock}  BAYRAK: ${flags.length}`, 395, 16);
-    ctx.fillStyle = state.lineFormation ? "#43d67a" : "#9db0c2";
-    ctx.fillText(state.lineFormation ? "DÜZEN: BAYRAK KORUMA [Q]" : "DÜZEN: TAKİP", 18, 34);
+    ctx.fillText(`TR: ${trCount} | GR: ${grCount}`, 370, 22);
+    ctx.fillStyle = state.warMode ? "#ff5e5e" : "#43d67a";
+    ctx.fillText(state.warMode ? "DURUM: SAVAŞ (WAR)" : "DURUM: BARIŞ (PEACE)", 18, 40);
+    ctx.fillStyle = "#eef3f0";
+    ctx.fillText(`EL: ${state.selectedSlot === 0 ? "BOŞ" : "SLOT " + state.selectedSlot}`, 250, 40);
 
     if (state.msgTimer > 0 && state.message) {
       ctx.font = "12px Consolas, monospace";
@@ -944,12 +1091,29 @@
       ctx.strokeStyle = "#ffd166";
       ctx.strokeRect(bx + 0.5, 62.5, tw + 23, 23);
       ctx.fillStyle = "#eef3f0";
-      ctx.fillText(state.message, bx + 12, 68);
+      ctx.fillText(state.message, bx + 12, 78);
     }
 
     drawStorageBar();
     drawBuildOverlay();
     drawMarketOverlay();
+
+    // NUKE beyaz flashbang efekti
+    if (state.flashAlpha > 0) {
+      ctx.fillStyle = `rgba(255, 255, 255, ${state.flashAlpha.toFixed(3)})`;
+      ctx.fillRect(0, 0, W, H);
+    }
+  }
+
+  function handleSlotKey(slotNum) {
+    if (state.selectedSlot === slotNum) {
+      state.selectedSlot = 0;
+      notify("Elin boşaldı!");
+    } else {
+      state.selectedSlot = slotNum;
+      const names = { 1: "SILAH", 2: "BICAK", 3: "MEDKIT", 4: "KAMIKAZE DRONE" };
+      notify(`Seçili: [${slotNum === 10 ? 0 : slotNum}] ${names[slotNum] || "BOŞ SLOT"}`);
+    }
   }
 
   window.addEventListener("keydown", e => {
@@ -973,10 +1137,10 @@
       if (k === "5") return buyFlagInShop();
     }
 
-    if (["1", "2", "3", "4"].includes(k)) {
-      state.selectedSlot = Number(k);
-      const names = { 1: "SILAH", 2: "BICAK", 3: "MEDKIT", 4: "KAMIKAZE DRONE" };
-      notify(`Seçili: [${k}] ${names[state.selectedSlot]}`);
+    if (["1", "2", "3", "4", "5", "6", "7", "8", "9"].includes(k)) {
+      handleSlotKey(Number(k));
+    } else if (k === "0") {
+      handleSlotKey(10);
     } else if (k === "f") {
       useSlotAction();
     } else if (k === "e") {
@@ -987,7 +1151,31 @@
   });
 
   window.addEventListener("keyup", e => { keys[e.key.toLowerCase()] = false; });
-  canvas.addEventListener("mousedown", e => { if (e.button === 0) useSlotAction(); });
+
+  canvas.addEventListener("mousedown", e => {
+    if (e.button !== 0) return;
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = W / rect.width;
+    const scaleY = H / rect.height;
+    const mx = (e.clientX - rect.left) * scaleX + state.camera;
+    const my = (e.clientY - rect.top) * scaleY;
+
+    // Bayrağa tıklama kontrolü
+    for (const f of flags) {
+      if (mx >= f.x - 10 && mx <= f.x + 36 && my >= GROUND - 56 && my <= GROUND) {
+        if (f.nation === "gr") {
+          captureFlag(f);
+          return;
+        }
+      }
+    }
+
+    useSlotAction();
+  });
+
+  document.getElementById("btnWar").addEventListener("click", triggerWar);
+  document.getElementById("btnPeace").addEventListener("click", triggerPeace);
+  document.getElementById("btnNuke").addEventListener("click", triggerNuke);
 
   document.getElementById("btnBuild").addEventListener("click", () => {
     state.shopOpen = false;
